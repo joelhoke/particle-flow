@@ -1,0 +1,251 @@
+import { createParticleFlow, type ParticleFlow } from '../src/engine';
+import { formations, DEFAULT_CONFIG, ranges } from '../src/engine/config';
+import { createLoopCapture } from '../src/engine/loop-capture';
+
+const output = document.querySelector<HTMLPreElement>('#results')!;
+const host = document.querySelector<HTMLDivElement>('#fixture')!;
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+function log(message: string) {
+  const line = document.createElement('div');
+  line.textContent = message;
+  output.append(line);
+}
+function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
+function pixels(): Uint8Array {
+  const canvas = host.querySelector('canvas')!;
+  const gl = canvas.getContext('webgl2')!;
+  const data = new Uint8Array(canvas.width * canvas.height * 4);
+  gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  assert(gl.getError() === gl.NO_ERROR, 'WebGL returned an error');
+  return data;
+}
+function difference(a: Uint8Array | Uint8ClampedArray, b: Uint8Array | Uint8ClampedArray) {
+  assert(a.length === b.length, 'Frame dimensions differ');
+  let total = 0;
+  for (let i = 0; i < a.length; i++) total += Math.abs(a[i] - b[i]);
+  return total / a.length;
+}
+
+function verifyBackground(effect: ParticleFlow, step: () => void) {
+  effect.update({ ...DEFAULT_CONFIG, count: 2048, mode: 'loop', duration: 2, zoom: 0.5,
+    background: '#ff0000', backgroundEnd: '#0000ff', backgroundMode: 'linear', backgroundAngle: 0 });
+  const canvas = host.querySelector('canvas')!;
+  const gl = canvas.getContext('webgl2')!;
+  function sample(x: number, y: number) {
+    const color = new Uint8Array(4);
+    gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, color);
+    return color;
+  }
+  const maxX = canvas.width - 1;
+  const maxY = canvas.height - 1;
+  const left = sample(0, 0), right = sample(maxX, 0);
+  assert(left[0] > 245 && left[2] < 15 && right[0] < 15 && right[2] > 245, 'Horizontal gradient endpoints incorrect');
+  effect.update({ backgroundAngle: 90 });
+  const bottom = sample(0, 0), top = sample(0, maxY);
+  assert(bottom[0] > 245 && bottom[2] < 15 && top[2] > 245 && top[0] < 15, 'Rotated gradient endpoints incorrect');
+  effect.update({ backgroundMode: 'radial' });
+  const center = sample(Math.floor(maxX / 2), Math.floor(maxY / 2));
+  assert(center[0] > 245 && center[2] < 25 && sample(maxX, maxY)[2] > 245, 'Radial gradient center or corner incorrect');
+
+  // Sample a background-only corner where no animated particle passes.
+  function corner() {
+    const region = new Uint8Array(48 * 48 * 4);
+    gl.readPixels(0, 0, 48, 48, gl.RGBA, gl.UNSIGNED_BYTE, region);
+    return region;
+  }
+  effect.update({ backgroundMode: 'linear', backgroundAngle: 34, background: '#425268', backgroundEnd: '#92849e' });
+  const plain = corner();
+  effect.update({ backgroundDither: true });
+  const dithered = corner();
+  const delta = difference(plain, dithered);
+  assert(delta > 0 && delta <= 1, `Dither must change gradient quantization slightly (observed ${delta})`);
+  effect.update({ backgroundGrain: 0.8 });
+  const textured = corner();
+  assert(difference(dithered, textured) > 1, 'Visible grain failed to affect background pixels');
+  effect.play(); step(); step();
+  assert(difference(textured, corner()) === 0, 'Background grain or dither changed with loop phase');
+  effect.pause();
+  effect.update({ transparent: true });
+  assert(corner().every((value, index) => index % 4 !== 3 || value === 0), 'Gradient or grain filled the transparent background');
+  effect.update({ transparent: false });
+  assert(difference(textured, corner()) === 0, 'Restoring opacity lost the original gradient or texture');
+  log('PASS linear/radial gradient colors and direction, static grain and dither, transparent background override/restoration.');
+}
+
+function verifyCapture(effect: ParticleFlow, step: () => void) {
+  const canvas = host.querySelector('canvas')!;
+  const comparisonCanvas = document.createElement('canvas');
+  comparisonCanvas.width = canvas.width;
+  comparisonCanvas.height = canvas.height;
+  const comparison = comparisonCanvas.getContext('2d', { willReadFrequently: true })!;
+  function previewFrame() {
+    comparison.clearRect(0, 0, canvas.width, canvas.height);
+    comparison.drawImage(canvas, 0, 0);
+    return comparison.getImageData(0, 0, canvas.width, canvas.height).data;
+  }
+  effect.update({ formation: 'waves', transparent: false, mode: 'loop', duration: 2, zoom: 1,
+    backgroundMode: 'linear', backgroundGrain: 0.4, backgroundDither: true, backgroundAngle: 60 });
+  effect.restart();
+  // A Flow composition must use the same periodic interpretation as its Loop preview.
+  const capture = createLoopCapture({ ...effect.getConfig(), mode: 'flow' }, {
+    width: canvas.width, height: canvas.height, previewWidth: host.getBoundingClientRect().width,
+  });
+  try {
+    const count = 24;
+    const first = capture.renderFrame(0, count);
+    const liveFirst = previewFrame();
+    assert(difference(first, liveFirst) < 0.25, 'GIF frame 0 differs from textured Loop preview');
+    const half = capture.renderFrame(count / 2, count);
+    assert(difference(first, half) > 0.03, 'GIF snapshot never advances');
+    const final = capture.renderFrame(count - 1, count);
+    assert(difference(first, final) > 0.001, 'GIF duplicated its first frame at the seam');
+    assert(difference(first, capture.renderFrame(0, count)) === 0, 'Offline capture depends on frame visitation order');
+    assert(!effect.getStats().running && effect.getStats().time === 0, 'Capture changed live time or playback');
+    effect.play(); step();
+    for (let frame = 0; frame < 60; frame++) step();
+    effect.pause();
+    assert(difference(half, previewFrame()) < 0.25, 'GIF and live Loop phases do not agree at half period');
+    effect.play(); step();
+    for (let frame = 0; frame < 60; frame++) step();
+    effect.pause();
+    assert(difference(first, previewFrame()) < 0.25, 'Live next cycle failed to meet the start of the GIF');
+  } finally { capture.dispose(); }
+  const alphaCapture = createLoopCapture({ ...effect.getConfig(), transparent: true }, {
+    width: 128, height: 80, previewWidth: host.getBoundingClientRect().width,
+  });
+  try {
+    const image = alphaCapture.renderFrame(0, 12);
+    assert(image[3] === 0 && image.some((value, index) => index % 4 === 3 && value > 0), 'GIF transparent frame lost alpha or particles');
+  } finally { alphaCapture.dispose(); }
+  log('PASS offline capture matches the textured Loop preview at start, half-period, and repeat, skips duplicate endpoints, preserves playback and transparency.');
+}
+document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
+  const button = document.querySelector<HTMLButtonElement>('#run')!;
+  button.disabled = true;
+  output.textContent = '';
+  const originalRaf = window.requestAnimationFrame;
+  const originalCancel = window.cancelAnimationFrame;
+  let effect: ParticleFlow | undefined;
+  const callbacks = new Map<number, FrameRequestCallback>();
+  let id = 0, clock = 1000;
+  window.requestAnimationFrame = callback => { callbacks.set(++id, callback); return id; };
+  window.cancelAnimationFrame = handle => { callbacks.delete(handle); };
+  function step(ms = 1000 / 60) {
+    clock += ms;
+    const pending = [...callbacks.values()]; callbacks.clear(); pending.forEach(callback => callback(clock));
+  }
+  async function settle() { await wait(50); step(); }
+  try {
+    effect = createParticleFlow(host, { mode: 'loop', count: 2048, duration: 2 });
+    await settle(); effect.play(); step();
+    for (const formation of formations) {
+      effect.update({ formation, mode: 'loop' }); effect.restart(); effect.play(); step();
+      const start = pixels();
+      assert(start.some((value, index) => index % 4 !== 3 && value > 80), `${formation} has no visible particles`);
+      for (let frame = 0; frame < 60; frame++) step();
+      assert(difference(start, pixels()) > 0.03, `${formation} does not animate (page ${document.visibilityState}, renderer active ${effect.getStats().running}, time ${effect.getStats().time.toFixed(3)}s)`);
+      for (let frame = 0; frame < 60; frame++) step();
+      const end = pixels();
+      assert(difference(start, end) < 0.02, `${formation} loop seam differs: ${difference(start, end)}`);
+      for (let frame = 0; frame < 240; frame++) step();
+      assert(difference(start, pixels()) < 0.02, `${formation} drifts after three cycles`);
+      log(`PASS ${formation}: visible, animated, three seamless 2-second cycles (mean byte difference ${difference(start, end).toFixed(5)}).`);
+    }
+    effect.pause(); const paused = effect.getStats().time; step(100); step(100);
+    assert(effect.getStats().time === paused, 'Pause changed time');
+    effect.restart(); assert(effect.getStats().time === 0, 'Restart did not reset time');
+    assert(!effect.getStats().running, 'Restart changed pause state');
+    log('PASS pause freezes time; restart resets time and preserves pause.');
+    verifyBackground(effect, step);
+    verifyCapture(effect, step);
+    effect.play(); step();
+    host.style.transform = 'translateY(3000px)'; await wait(100);
+    assert(!effect.getStats().running, 'Offscreen renderer did not pause');
+    const offscreenTime = effect.getStats().time; step(100);
+    assert(effect.getStats().time === offscreenTime, 'Offscreen simulation advanced');
+    host.style.transform = ''; await wait(100); step();
+    assert(effect.getStats().running, 'Visible renderer did not resume');
+    log('PASS offscreen pause and visible resume.');
+    effect.update({ mode: 'flow', formation: 'cloud', turbulence: 2, swirl: 2, shapeHold: 0, speed: 2, pointer: 'repel', pointerStrength: 8 });
+    effect.play(); step();
+    assert(effect.getStats().mode === 'flow', 'GPU simulation unavailable');
+    for (let frame = 0; frame < 1800; frame++) {
+      if (frame % 300 === 0) { await wait(0); log(`Flow stress: ${(frame / 30).toFixed(0)} simulated seconds…`); }
+      step();
+    }
+    assert(pixels().some((v, i) => i % 4 !== 3 && v > 80), 'Flow disappeared after 60 simulated seconds');
+    log('PASS 60 simulated seconds of maximum turbulence/swirl and zero shape hold.');
+    effect.pause(); effect.restart(); effect.update({ ...DEFAULT_CONFIG, count: 2048 }); effect.pause(); effect.restart();
+    const seedA = pixels(); effect.restart(); const seedB = pixels();
+    assert(difference(seedA, seedB) === 0, 'Seed restart not identical');
+    log('PASS Flow restart produces identical initial framebuffer for the same seed.');
+    effect.update({ mode: 'loop', transparent: true });
+    const transparent = pixels();
+    assert(transparent[3] === 0, 'Transparent background is not transparent');
+    effect.update({ colorA: '#ff0000', colorB: '#ff0000', colorC: '#ff0000' });
+    assert(difference(transparent, pixels()) > 0.01, 'Colors did not update');
+    effect.update({ count: 65536 }); assert(effect.getStats().count === 65536, 'Density not updated');
+    assert(pixels().some((v, i) => i % 4 === 0 && v > 80), 'Maximum density failed');
+    log('PASS transparent framebuffer, live color updates, maximum density.');
+    for (const [key, range] of Object.entries(ranges)) {
+      if (['seed', 'count'].includes(key)) continue;
+      effect.update({ [key]: range[0] }); pixels(); effect.update({ [key]: range[1] }); pixels(); effect.update({ [key]: DEFAULT_CONFIG[key as keyof typeof DEFAULT_CONFIG] });
+    }
+    log('PASS parameter extrema render without WebGL errors.');
+    effect.destroy(); effect.destroy(); assert(!host.querySelector('canvas'), 'Canvas leaked'); assert(callbacks.size === 0, 'Animation callbacks leaked');
+    for (let i = 0; i < 4; i++) { effect = createParticleFlow(host, { mode: 'loop', count: 2048 }); await settle(); effect.destroy(); }
+    assert(!host.querySelector('canvas') && callbacks.size === 0, 'Repeated mount leaked');
+    log('PASS repeated mount/destroy removes canvases and scheduled animation callbacks.');
+    // These substitutions are scoped to this verification page, never production.
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = query => { const result = originalMatchMedia(query); return new Proxy(result, { get(target, property) { if (property === 'matches' && query.includes('prefers-reduced-motion')) return true; const value = Reflect.get(target, property); return typeof value === 'function' ? value.bind(target) : value; } }); };
+    effect = createParticleFlow(host, { mode: 'loop', count: 2048 });
+    assert(!effect.getStats().running, 'Reduced motion did not pause');
+    effect.play(); assert(effect.getStats().running, 'Explicit play did not override reduced motion');
+    effect.destroy(); window.matchMedia = originalMatchMedia;
+    log('PASS reduced-motion startup and explicit play override.');
+    const originalGetExtension = WebGL2RenderingContext.prototype.getExtension;
+    WebGL2RenderingContext.prototype.getExtension = function(this: WebGL2RenderingContext, name: string) { return name === 'EXT_color_buffer_float' ? null : Reflect.apply(originalGetExtension, this, [name]); } as typeof originalGetExtension;
+    effect = createParticleFlow(host, { count: 2048 });
+    assert(effect.getConfig().mode === 'loop' && !effect.getStats().simulationSupported, 'GPU fallback failed');
+    effect.destroy(); WebGL2RenderingContext.prototype.getExtension = originalGetExtension;
+    log('PASS missing GPU float-render-target support falls back to Loop.');
+    const originalContext = HTMLCanvasElement.prototype.getContext;
+    let caught = false;
+    try {
+      HTMLCanvasElement.prototype.getContext = function(this: HTMLCanvasElement, ...args: unknown[]) { if (String(args[0]).includes('webgl')) return null; return Reflect.apply(originalContext, this, args); } as typeof originalContext;
+      try { effect = createParticleFlow(host); } catch (error) { caught = error instanceof Error && error.message.includes('WebGL is unavailable'); }
+    } finally { HTMLCanvasElement.prototype.getContext = originalContext; }
+    assert(caught && !host.querySelector('canvas'), 'WebGL unavailable path failed');
+    log('PASS WebGL-unavailable error is actionable and leaves no canvas.');
+    const libraryUrl = '/dist/embed/particle-flow.js';
+    const bundled = await import(/* @vite-ignore */ libraryUrl);
+    effect = bundled.createParticleFlow(host, { mode: 'loop', count: 2048, transparent: true });
+    await settle(); effect!.pause(); effect!.restart();
+    assert(pixels().some((v, i) => i % 4 !== 3 && v > 80), 'Bundled renderer has no output');
+    effect!.destroy();
+    log('PASS self-contained production ES module mounts and renders independently.');
+    log('ALL BROWSER CHECKS PASSED');
+  } catch (error) { log(`FAIL ${error instanceof Error ? error.message : error}`); }
+  finally {
+    effect?.destroy();
+    window.requestAnimationFrame = originalRaf;
+    window.cancelAnimationFrame = originalCancel;
+    button.disabled = false;
+  }
+};
+document.querySelector<HTMLButtonElement>('#performance')!.onclick = async () => {
+  const button = document.querySelector<HTMLButtonElement>('#performance')!; button.disabled = true;
+  output.textContent = 'Measuring default Flow at 32,768 particles for 8 seconds…\n';
+  host.style.width = '874px'; host.style.height = '475px';
+  const effect = createParticleFlow(host); effect.play();
+  const samples: number[] = [];
+  const collect = (event: Event) => { const fps = (event as CustomEvent).detail.fps; if (fps) samples.push(fps); };
+  host.addEventListener('particleflow:stats', collect);
+  await wait(8000);
+  effect.destroy(); host.removeEventListener('particleflow:stats', collect);
+  const size = host.getBoundingClientRect();
+  log(`Viewport: ${size.width} × ${size.height} CSS px; DPR ${Math.min(devicePixelRatio, 2)}; samples: ${samples.join(', ')} FPS.`);
+  log(`Average: ${(samples.reduce((a,b) => a+b,0) / Math.max(1,samples.length)).toFixed(1)} FPS.`);
+  button.disabled = false;
+};

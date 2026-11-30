@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Particle Flow — standalone embed</title>
+<style>body{margin:0;background:linear-gradient(120deg,#19302d,#0f152b);color:#ecf4ee;font:16px system-ui}header{padding:24px 6%;display:flex;justify-content:space-between;gap:20px;align-items:center}h1{font-size:22px;font-weight:500}p{color:#adbbb7;line-height:1.7}#particles{height:65vh;min-height:300px;border:1px solid #ffffff20;margin:0 6%;border-radius:12px;overflow:hidden}nav{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;color:#d7ead7;background:#244036;border:1px solid #49634f;border-radius:6px;padding:8px 12px;cursor:pointer}footer{margin:24px 6%;font-size:14px}#status{color:#c1dda9}</style></head>
+<body><header><div><h1>One module. Any website.</h1><p>This page loads only the bundled renderer.</p></div><nav><button id="pause">Pause</button><button id="mode">Switch to Loop</button><button id="color">Change color</button><button id="mount">Destroy</button></nav></header>
+<div id="particles"></div><footer><p>The background gradient belongs to this page. The particle canvas is transparent.</p><p id="status" role="status">Loading renderer…</p></footer>
+<script type="module">
+const path = location.pathname.includes('/dist/') ? './embed/particle-flow.js' : (await fetch('./embed/particle-flow.js', {method:'HEAD'})).headers.get('content-type')?.includes('javascript') ? './embed/particle-flow.js' : './dist/embed/particle-flow.js';
+try {
+  const {createParticleFlow} = await import(path);
+  const host = document.querySelector('#particles');
+  let config = {transparent:true, count:8192};
+  let effect;
+  let playing = true;
+  function mount() { effect = createParticleFlow(host, config); playing = effect.getStats().running; document.querySelector('#pause').textContent = playing ? 'Pause' : 'Play'; document.querySelector('#mount').textContent = 'Destroy'; document.querySelector('#status').textContent = 'Mounted successfully. Resize this window to test the container.'; }
+  mount();
+  document.querySelector('#pause').onclick = () => { if(!effect)return; playing=!playing; playing ? effect.play() : effect.pause(); document.querySelector('#pause').textContent = playing?'Pause':'Play'; };
+  document.querySelector('#mode').onclick = () => { if(!effect)return; const mode=effect.getConfig().mode==='flow'?'loop':'flow'; effect.update({mode}); document.querySelector('#mode').textContent=mode==='flow'?'Switch to Loop':'Switch to Flow'; };
+  document.querySelector('#color').onclick = () => effect?.update({colorA:'#ffe9b3', colorB:'#efa5b2', colorC:'#b598ff'});
+  document.querySelector('#mount').onclick = () => { if(effect){config=effect.getConfig();effect.destroy();effect=undefined;document.querySelector('#mount').textContent='Mount again';document.querySelector('#status').textContent='Destroyed. Canvas, listeners, and GPU resources released.';}else mount(); };
+  host.addEventListener('particleflow:warning', event => document.querySelector('#status').textContent = event.detail);
+} catch(error) { document.querySelector('#status').textContent = error.message + ' Run npm run build first.'; }
+</script></body></html>

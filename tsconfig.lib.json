@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "dist/embed",
+    "rootDir": "src/engine"
+  },
+  "include": ["src/engine/**/*.ts"],
+  "exclude": ["tests"]
+}

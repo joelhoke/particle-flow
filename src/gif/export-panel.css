@@ -1,0 +1,47 @@
+#gif-export h3 { margin: 0; font-size: 19px; font-weight: 550; }
+#gif-export p { margin: 6px 0 15px; }
+#gif-export form { margin: 0; gap: 12px; }
+#gif-export [hidden] { display: none; }
+.gif-settings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+.gif-settings label { display: grid; gap: 6px; }
+.gif-settings select, .gif-settings input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px;
+  border: 1px solid #43574e;
+  border-radius: 6px;
+  color: #e4ebe7;
+  background: #21302a;
+  color-scheme: dark;
+  font-size: 15px;
+}
+.gif-settings:disabled { opacity: .65; }
+.gif-size, .gif-status { color: #b5c6bc; font-size: 13px; }
+.gif-status:empty { display: none; }
+.gif-actions { display: flex; gap: 8px; }
+.gif-actions a { text-decoration: none; }
+.gif-actions .primary:hover { background: #d4f6c9; }
+#gif-export progress { width: 100%; accent-color: var(--green); }
+.gif-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.embed-export { margin-top: 24px; border-top: 1px solid var(--line); }
+.embed-export > summary { padding: 17px 0 4px; cursor: pointer; font-weight: 500; }
+.embed-export > .export-files { margin-top: 8px; }
+@media (max-width: 420px) {
+  .gif-settings { gap: 7px; }
+  .gif-settings select, .gif-settings input { padding-inline: 4px; }
+}

@@ -1,0 +1,135 @@
+.studio-colors {
+  margin: 0 6px 10px;
+}
+.studio-colors h3 {
+  margin: 16px 0 8px;
+  font-size: 14px;
+  font-weight: 550;
+  color: #dbe5e1;
+}
+.studio-color-row {
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 11px;
+  margin: 4px 0;
+  text-align: left;
+  border: 1px solid #42534e;
+  border-radius: 7px;
+  background: #202b2a;
+  font-size: 14px;
+}
+.studio-color-row[hidden] { display: none; }
+.background-controls [hidden], .background-controls[hidden] { display: none; }
+.background-fill, .background-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+  color: #d5e2db;
+  font-size: 14px;
+}
+.background-fill select {
+  padding: 8px;
+  border: 1px solid #43574e;
+  border-radius: 6px;
+  color: #e4ebe7;
+  background: #21302a;
+  color-scheme: dark;
+}
+.background-range input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--green);
+}
+.background-range output { color: #bdcdc4; font-variant-numeric: tabular-nums; }
+.background-texture summary { cursor: pointer; padding: 8px 0; font-size: 14px; }
+.texture-help { margin: 6px 0 12px; font-size: 12px; line-height: 1.5; color: #b4c5bc; }
+.studio-color-row:hover { border-color: #91aa99; }
+.studio-color-row code { font: 13px ui-monospace, monospace; color: #bbccc5; }
+.studio-color-chip,.picker-chip {
+  background: var(--swatch);
+  border: 1px solid #ffffff48;
+  border-radius: 5px;
+}
+.studio-color-chip { width: 28px; height: 28px; }
+.studio-transparent {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  cursor: pointer;
+  color: #c2d1c9;
+  font-size: 14px;
+}
+.studio-transparent input { width: 18px; height: 18px; margin: 0; accent-color: #c3e9b8; }
+dialog.color-picker {
+  width: min(420px, calc(100vw - 28px));
+  padding: 24px;
+  color-scheme: dark;
+}
+.color-picker::backdrop {
+  background: rgb(5 13 19 / 12%);
+  backdrop-filter: none;
+}
+@media (min-width: 741px) {
+  dialog.color-picker {
+    margin-inline: auto max(18px, calc((100vw - 1920px) / 2 + 28px));
+  }
+}
+.color-picker h2 { margin: 0 0 18px; font-size: 24px; }
+.picker-presets { margin: 0; padding: 0; border: 0; min-width: 0; }
+.picker-presets legend,.picker-custom label { padding: 0; color: #d5e2db; font-size: 14px; font-weight: 500; }
+.picker-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 9px; }
+.picker-option {
+  display: grid;
+  position: relative;
+  align-content: start;
+  gap: 4px;
+  padding: 4px;
+  color: #c4d4cd;
+  text-align: center;
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.picker-option:hover { background: #314138; }
+.picker-option input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.picker-chip { display: grid; place-items: center; height: 34px; }
+.picker-option input:checked + .picker-chip::after {
+  content: '✓';
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid white;
+  border-radius: 50%;
+  background: #16231e;
+  color: white;
+  font: 600 14px/1 system-ui, sans-serif;
+}
+.picker-option:has(input:focus-visible) { outline: 2px solid #e1f9da; outline-offset: 1px; }
+.picker-custom { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 16px; padding-top: 16px; border-top: 1px solid #43544d; }
+.picker-custom label { display: grid; gap: 7px; }
+.picker-custom input { height: 44px; min-width: 0; color-scheme: dark; }
+.picker-well input { padding: 4px; cursor: pointer; }
+.picker-hex input { font: 15px ui-monospace, monospace; }
+.picker-error:empty { display: none; }
+.color-picker .picker-error { margin: 8px 0 0; font-size: 13px; color: #ffc5b8; }
+.color-picker form { flex-direction: row; justify-content: flex-end; margin-top: 20px; }
+.color-picker .primary { min-height: 44px; min-width: 84px; }

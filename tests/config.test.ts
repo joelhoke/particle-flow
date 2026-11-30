@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createSeeds, DEFAULT_CONFIG, loopPhase, parsePreset, randomizeConfig, validateConfig } from '../src/engine/config';
+
+test('all configuration fields round-trip without loss', () => {
+  const config = randomizeConfig(validateConfig({
+    mode: 'loop', duration: 25, transparent: true, pointer: 'repel',
+    backgroundMode: 'linear', backgroundEnd: '#8765ab', backgroundAngle: 125,
+    backgroundGrain: 0.35, backgroundDither: true,
+  }), 81);
+  assert.deepEqual(parsePreset(JSON.stringify(config)), config);
+});
+test('version 1 presets created before gradients still render their original flat background', () => {
+  const original = { version: 1, background: '#283d51', colorA: '#ef6439', seed: 9021 };
+  const restored = parsePreset(JSON.stringify(original));
+  assert.equal(restored.background, original.background);
+  assert.equal(restored.colorA, original.colorA);
+  assert.equal(restored.seed, original.seed);
+  assert.equal(restored.backgroundMode, 'solid');
+  assert.equal(restored.backgroundGrain, 0);
+  assert.equal(restored.backgroundDither, false);
+  assert.equal(restored.backgroundEnd, DEFAULT_CONFIG.backgroundEnd);
+  assert.equal(restored.backgroundAngle, DEFAULT_CONFIG.backgroundAngle);
+});
+test('background controls reject invalid modes, colors, and numeric ranges', () => {
+  for (const patch of [
+    { backgroundMode: 'sweep' }, { backgroundEnd: 'blue' }, { backgroundAngle: -1 },
+    { backgroundAngle: 361 }, { backgroundGrain: 1.1 }, { backgroundDither: 'on' },
+  ]) assert.throws(() => validateConfig(patch));
+});
+test('rejects malformed, future, nonfinite, and out-of-bounds settings', () => {
+  for (const input of [null, [], { version: 2 }, { opacity: NaN }, { count: 500 }, { count: 3000.5 }, { seed: -1 }, { mode: 'video' }, { colorA: 'red' }, { transparent: 'yes' }, { __unknown: 2 }]) {
+    assert.throws(() => validateConfig(input));
+  }
+  assert.throws(() => parsePreset('{}'));
+  assert.throws(() => parsePreset('not json'));
+  assert.throws(() => parsePreset('{"version":1,"__proto__":{"polluted":true}}'));
+});
+test('seeded distributions are repeatable, change with seed, and preserve prefixes across density', () => {
+  const a = createSeeds(4096, 123);
+  assert.deepEqual(a, createSeeds(4096, 123));
+  assert.notDeepEqual(a, createSeeds(4096, 124));
+  assert.deepEqual(a.slice(0, 2048 * 4), createSeeds(2048, 123));
+  assert.ok(a.every(value => value >= 0 && value < 1));
+});
+test('randomization preserves appearance, density, playback, and view preferences', () => {
+  const config = validateConfig({ colorA: '#ff1122', count: 8192, duration: 37, mode: 'loop', zoom: 1.3,
+    backgroundMode: 'radial', backgroundEnd: '#502346', backgroundGrain: 0.28, backgroundDither: true, backgroundAngle: 81 });
+  const changed = randomizeConfig(config, 42);
+  for (const key of ['colorA', 'colorB', 'colorC', 'background', 'count', 'mode', 'duration', 'zoom', 'opacity', 'size', 'transparent'] as const) assert.equal(changed[key], config[key]);
+  for (const key of ['backgroundMode', 'backgroundEnd', 'backgroundAngle', 'backgroundGrain', 'backgroundDither'] as const) assert.equal(changed[key], config[key]);
+  assert.deepEqual(changed, randomizeConfig(config, 42));
+  assert.notEqual(changed.seed, config.seed);
+  assert.notEqual(changed.turbulence, config.turbulence);
+});
+test('loop phase repeats at positive and negative multiples, including seam derivatives', () => {
+  for (const duration of [2, 12, 60]) {
+    assert.equal(loopPhase(0, duration), 0);
+    assert.equal(loopPhase(duration, duration), 0);
+    const value = (t: number) => Math.sin(loopPhase(t, duration));
+    assert.ok(Math.abs(value(0.31) - value(0.31 + duration * 3)) < 1e-12);
+    const h = 1e-5;
+    const before = (value(duration) - value(duration - h)) / h;
+    const after = (value(h) - value(0)) / h;
+    assert.ok(Math.abs(before - after) < 1e-8);
+  }
+});
+test('updates do not mutate supplied defaults or base config', () => {
+  const base = { ...DEFAULT_CONFIG };
+  const result = validateConfig({ size: 4 }, base);
+  result.seed = 100;
+  assert.deepEqual(base, DEFAULT_CONFIG);
+});
