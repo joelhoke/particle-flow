@@ -47,3 +47,64 @@ dialog.artwork-window {
 body:has(.artwork-window[open]) {
   overflow: hidden;
 }
+
+.placement-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid #42514c;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #b5c6bd;
+}
+.placement-toggle svg { width: 16px; height: 16px; }
+.placement-toggle:hover, .placement-toggle[aria-pressed="true"] {
+  background: #34443b;
+  border-color: #77997e;
+  color: #e0f1db;
+}
+.placement-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.placement-surface.dragging { cursor: grabbing; }
+.placement-surface:focus-visible { outline: 2px solid var(--green); outline-offset: -3px; }
+.canvas-host:has(.placement-surface:not([hidden])) { z-index: 0; }
+.placement-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 14px 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+}
+.placement-tools[hidden], .placement-surface[hidden] { display: none; }
+.transport:has(.placement-toggle[aria-pressed="true"]) { border-radius: 0; }
+.placement-tools p { grid-column: 1 / -1; margin: 0; color: #b5c6bd; font-size: 13px; line-height: 1.5; }
+.placement-tools label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 5px;
+  font-size: 13px;
+  color: #c6d7ce;
+}
+.placement-tools output { font-variant-numeric: tabular-nums; color: #a3b5ab; }
+.placement-tools input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--green); }
+.placement-tools .button { padding: 7px 10px; }
+.placement-tools .button:disabled { opacity: .45; }
+@media (max-width: 560px) {
+  .transport { flex-wrap: wrap; }
+  .transport-actions { flex-wrap: wrap; gap: 5px; }
+  .placement-tools { gap: 10px; padding: 14px 12px; }
+  .transport-divider { margin-inline: 2px; }
+}

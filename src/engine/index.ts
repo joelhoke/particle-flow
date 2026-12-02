@@ -102,6 +102,7 @@ export function createParticleFlow(container: HTMLElement, input: Partial<Partic
     disposeParticles();
     time = 0; accumulator = 0; fps = 0;
     particles = createParticleScene(config);
+    background.bindParticles(particles);
     const { width, height } = particles;
     uniforms = particles.uniforms;
     uniforms.pointerPosition.value = pointerPosition;
@@ -189,7 +190,7 @@ export function createParticleFlow(container: HTMLElement, input: Partial<Partic
     if (!width || !height) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height, false);
-    frameParticleCamera(camera, width, height);
+    frameParticleCamera(camera, width / height, config);
     if (uniforms) uniforms.pixelRatio.value = renderer.getPixelRatio();
     render();
   }

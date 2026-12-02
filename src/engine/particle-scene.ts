@@ -53,11 +53,12 @@ export function createParticleCamera() {
   return camera;
 }
 
-export function frameParticleCamera(camera: THREE.PerspectiveCamera, width: number, height: number) {
-  camera.aspect = width / height;
-  // Preserve the composition in portrait containers without cropping the center.
-  camera.position.z = camera.aspect < 1 ? 9 / camera.aspect : 9;
-  camera.updateProjectionMatrix();
+export function frameParticleCamera(camera: THREE.PerspectiveCamera, aspect: number, config: ParticleConfig) {
+  camera.position.z = aspect < 1 ? 9 / aspect : 9;
+  camera.zoom = config.zoom;
+  // Shift the whole projection. Near and far particles travel the same screen
+  // distance, and pointer rays use the matching inverse projection matrix.
+  camera.setViewOffset(aspect, 1, -config.positionX * aspect, -config.positionY, aspect, 1);
 }
 
 export function updateParticleAppearance(
@@ -80,6 +81,5 @@ export function updateParticleAppearance(
   renderer.setClearColor(config.background, config.transparent ? 0 : 1);
   points.rotation.set(THREE.MathUtils.degToRad(config.tiltX), THREE.MathUtils.degToRad(config.tiltY), 0);
   points.updateMatrixWorld();
-  camera.zoom = config.zoom;
-  camera.updateProjectionMatrix();
+  frameParticleCamera(camera, camera.aspect, config);
 }

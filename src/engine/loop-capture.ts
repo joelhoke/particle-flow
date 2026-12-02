@@ -50,8 +50,9 @@ export function createLoopCapture(input: ParticleConfig, size: LoopCaptureSize) 
   }
   try {
     renderer.setSize(width, height, false);
-    frameParticleCamera(camera, width, height);
+    frameParticleCamera(camera, width / height, config);
     updateParticleAppearance(particles, renderer, camera, config, width / previewWidth);
+    background.bindParticles(particles);
     background.update(config);
     scene.add(particles.points);
   } catch (error) {

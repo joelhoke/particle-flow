@@ -4,6 +4,7 @@ import { DEFAULT_CONFIG, formations, parsePreset, randomizeConfig, ranges, valid
 import { presets } from './presets';
 import { createColorPicker } from './color-picker';
 import { mountGifExport } from './gif/export-panel';
+import { createPlacementTool } from './placement';
 import './style.css';
 import './color-picker.css';
 
@@ -16,6 +17,7 @@ const icons = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   expand: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>',
   tune: '<path d="M4 7h16M4 17h16M9 4v6m6 4v6"/>',
+  move: '<path d="M12 3v18M3 12h18m-12-6 3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/>',
 };
 const icon = (name: keyof typeof icons) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const logo = `<svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">${Array.from({ length: 8 }, (_, i) => `<circle cx="${16 + Math.cos(i * Math.PI / 4) * 11}" cy="${16 + Math.sin(i * Math.PI / 4) * 11}" r="2"/>`).join('')}<circle cx="16" cy="16" r="2.4"/></svg>`;
@@ -28,16 +30,22 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <main>
     <section class="workspace" aria-label="Particle playground">
       <div class="stage" id="stage">
-        <div class="canvas-host" id="canvas-host"></div>
+        <div class="canvas-host" id="canvas-host"><div id="placement-surface" class="placement-surface" role="group" aria-label="Move formation in preview" aria-describedby="placement-help" tabindex="0" hidden></div></div>
         <div class="stage-top"><span class="eyebrow"><span class="live-dot"></span>PROCEDURAL / REAL TIME</span><button class="icon-button" id="fullscreen" aria-label="Expand preview" title="Fullscreen artwork. Press Escape or click the artwork to exit.">${icon('expand')}</button></div>
         <div class="stage-message" id="stage-message" role="status" hidden></div>
         <div class="stage-caption"><div><span class="eyebrow" id="family-caption">CONCENTRIC RINGS</span><h1 id="preset-title">Echo<span>.</span></h1><p id="preset-description">Concentric forms, quietly unfolding.</p></div><div class="seed-label"><span>SEED</span><button id="seed-button" title="Generate a new seed">4018 ${icon('shuffle')}</button></div></div>
         <button class="button controls-toggle" id="controls-toggle" aria-expanded="true" aria-controls="inspector">${icon('tune')}<span>Hide controls</span></button>
       </div>
       <div class="transport">
-        <div class="transport-actions"><button class="icon-button play-button" id="play" aria-label="Pause animation">${icon('pause')}</button><button class="icon-button" id="restart" aria-label="Restart animation">${icon('reset')}</button><span class="transport-divider"></span><div class="mode-switch" aria-label="Motion mode"><button data-mode="flow" class="selected" aria-pressed="true">Flow</button><button data-mode="loop" aria-pressed="false">Loop</button></div></div>
+        <div class="transport-actions"><button class="icon-button play-button" id="play" aria-label="Pause animation">${icon('pause')}</button><button class="icon-button" id="restart" aria-label="Restart animation">${icon('reset')}</button><span class="transport-divider"></span><div class="mode-switch" aria-label="Motion mode"><button data-mode="flow" class="selected" aria-pressed="true">Flow</button><button data-mode="loop" aria-pressed="false">Loop</button></div><button type="button" class="placement-toggle" id="move-formation" aria-label="Move formation" aria-pressed="false" aria-controls="placement-tools" title="Move formation">${icon('move')}Move</button></div>
         <span class="transport-hint" id="transport-hint">Always evolving. Never quite the same.</span>
         <div class="performance"><span id="fps">— FPS</span><span id="particle-count">32,768 particles</span></div>
+      </div>
+      <div class="placement-tools" id="placement-tools" role="group" aria-label="Formation position" hidden>
+        <p id="placement-help">Drag the preview to place the formation. Use the arrow keys to nudge it.</p>
+        <label for="position-x">Horizontal <output for="position-x"></output><input id="position-x" name="position-x" type="range" min="0" max="100" step="1" aria-label="Horizontal position"></label>
+        <label for="position-y">Vertical <output for="position-y"></output><input id="position-y" name="position-y" type="range" min="0" max="100" step="1" aria-label="Vertical position"></label>
+        <button type="button" class="button">Recenter</button>
       </div>
       <section class="preset-section" aria-label="Starting presets"><div class="section-heading"><div><span class="eyebrow">START SOMEWHERE</span><h2>A little structure. Infinite possibilities.</h2></div><span class="preset-count">6 starting points</span></div><div class="preset-grid" id="preset-grid"></div></section>
     </section>
@@ -64,6 +72,11 @@ let modified = false;
 let wantsPlaying = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 let toastTimer = 0;
 let warning = '';
+const placement = createPlacementTool($('placement-surface'), $('move-formation'), $('placement-tools'), () => config, position => {
+  if (position.positionX === config.positionX && position.positionY === config.positionY) return;
+  modified = true;
+  apply({ ...config, ...position });
+});
 const familyNames = ['Concentric rings', 'Wave sheet', 'Twisted ribbons', 'Vortex', 'Cloud'];
 function toast(message: string) {
   $('toast').textContent = message; $('toast').hidden = false;
@@ -94,6 +107,7 @@ function presetArt(index: number) {
 $('preset-grid').innerHTML = presets.map((preset, i) => `<button class="preset-card ${i === 0 ? 'active' : ''}" data-preset="${i}" aria-pressed="${i === 0}"><div class="preset-art">${presetArt(i)}</div><span>${preset.name}<span class="preset-indicator">${i === 0 ? '●' : '+'}</span></span></button>`).join('');
 
 function updateChrome() {
+  placement.sync();
   $('formation').setAttribute('data-value', config.formation);
   ($('formation') as HTMLSelectElement).value = config.formation;
   $('family-caption').textContent = familyNames[formations.indexOf(config.formation)].toUpperCase();
@@ -128,7 +142,20 @@ const notes: Record<string, [string, string]> = {
   motion: ['Find the space between order and chance.', 'Shape hold keeps particles near their formation. Lower it to let them wander.'],
   view: ['A different angle changes everything.', 'Pointer forces act around the cursor, on the center plane of the scene.'],
 };
-type ColorKey = 'background' | 'backgroundEnd' | 'colorA' | 'colorB' | 'colorC';
+type ColorKey = 'background' | 'backgroundEnd' | 'backgroundAccent' | 'colorA' | 'colorB' | 'colorC';
+const formationMotionHelp: Record<ParticleConfig['formation'], string> = {
+  rings: 'Waves of color radiate from the center of the rings.',
+  waves: 'The gradient bends with the crests of the wave sheet.',
+  ribbons: 'The ribbons pull folds of color along their twists.',
+  vortex: 'The gradient turns with the spinning particles.',
+  cloud: 'Pockets of color drift with the particle cloud.',
+};
+const gradientMotionHelp = {
+  off: '',
+  spin: 'Particle motion rotates the gradient around its center.',
+  ripple: 'Waves of color travel outward from the formation’s center.',
+  wave: 'The particles bend the gradient into waves.',
+};
 let editingColor: ColorKey = 'colorA';
 const colorPicker = createColorPicker(value => {
   modified = true;
@@ -166,43 +193,73 @@ function addColorControls(container: HTMLElement) {
   background.className = 'background-controls';
   background.innerHTML = `
     <label class="background-fill">Background fill
-      <select><option value="solid">Solid</option><option value="linear">Linear gradient</option><option value="radial">Radial gradient</option></select>
+      <select id="background-fill"><option value="solid">Solid</option><option value="linear">Linear gradient</option><option value="radial">Radial gradient</option><option value="mesh">Mesh gradient</option></select>
     </label>
     <div class="background-stops"></div>
-    <label class="background-range" data-setting="angle">Angle <output></output>
-      <input type="range" min="0" max="360" step="1" aria-label="Gradient angle">
+    <label class="background-range" for="background-angle">Angle <output></output>
+      <input id="background-angle" type="range" min="0" max="360" step="1" aria-label="Gradient angle">
     </label>
+    <div class="background-motion">
+      <label class="background-fill">Gradient motion
+        <select id="background-motion" aria-describedby="background-motion-help">
+          <option value="off">Still</option><option value="formation">Follow formation</option>
+          <option value="spin">Spin</option><option value="ripple">Ripples</option><option value="wave">Waves</option>
+        </select>
+      </label>
+      <label class="studio-transparent"><input id="background-ripples" type="checkbox" aria-describedby="background-motion-help">Ripples</label>
+      <label class="background-range" for="background-influence">Particle influence <output></output>
+        <input id="background-influence" type="range" min="0" max="100" step="1" aria-label="Particle influence">
+      </label>
+      <p id="background-motion-help" class="background-help"></p>
+    </div>
     <details class="background-texture"><summary>Texture</summary>
       <label class="studio-transparent"><input type="checkbox">Dither gradient</label>
-      <label class="background-range">Grain <output></output>
-        <input type="range" min="0" max="100" step="1" aria-label="Background grain">
+      <label class="background-range" for="background-grain">Grain <output></output>
+        <input id="background-grain" type="range" min="0" max="100" step="1" aria-label="Background grain">
       </label>
-      <p class="texture-help"></p>
+      <p class="background-help texture-help"></p>
     </details>`;
   const stops = background.querySelector<HTMLDivElement>('.background-stops')!;
   addColor('background', 'Background', stops);
   const secondStop = addColor('backgroundEnd', 'End color', stops);
-  const fill = background.querySelector('select')!;
-  const angle = background.querySelector<HTMLInputElement>('[data-setting="angle"] input')!;
-  const grain = background.querySelector<HTMLInputElement>('details input[type=range]')!;
+  const accentStop = addColor('backgroundAccent', 'Accent color', stops);
+  const fill = background.querySelector<HTMLSelectElement>('#background-fill')!;
+  const motionGroup = background.querySelector<HTMLDivElement>('.background-motion')!;
+  const motion = background.querySelector<HTMLSelectElement>('#background-motion')!;
+  const ripples = background.querySelector<HTMLInputElement>('#background-ripples')!;
+  const motionHelp = background.querySelector<HTMLParagraphElement>('#background-motion-help')!;
+  const influence = background.querySelector<HTMLInputElement>('#background-influence')!;
+  const angle = background.querySelector<HTMLInputElement>('#background-angle')!;
+  const grain = background.querySelector<HTMLInputElement>('#background-grain')!;
   const dither = background.querySelector<HTMLInputElement>('details input[type=checkbox]')!;
   colors.append(background);
-  fill.value = config.backgroundMode;
-  angle.value = String(config.backgroundAngle);
-  grain.value = String(Math.round(config.backgroundGrain * 100));
-  dither.checked = config.backgroundDither;
+  function setRange(input: HTMLInputElement, value: number, unit: string) {
+    input.value = String(value);
+    input.parentElement!.querySelector('output')!.value = `${value}${unit}`;
+    input.setAttribute('aria-valuetext', `${value}${unit}`);
+  }
   function syncBackground() {
     const gradient = config.backgroundMode !== 'solid';
+    const response = config.backgroundMotion;
     background.hidden = config.transparent;
+    fill.value = config.backgroundMode;
+    motion.value = response;
+    const following = response === 'formation';
+    ripples.parentElement!.hidden = !following;
+    ripples.checked = config.backgroundRipples;
     secondStop.hidden = !gradient;
+    accentStop.hidden = config.backgroundMode !== 'mesh';
+    motionGroup.hidden = !gradient;
+    influence.parentElement!.hidden = response === 'off';
+    motionHelp.hidden = response === 'off';
+    motionHelp.textContent = following ? formationMotionHelp[config.formation] : gradientMotionHelp[response];
+    if (following) motionHelp.textContent += ' Ripples send a wave outward from the center in the shape of the formation.';
     angle.parentElement!.hidden = config.backgroundMode !== 'linear';
     dither.parentElement!.hidden = !gradient;
-    const degrees = `${config.backgroundAngle}°`;
-    const percent = `${Math.round(config.backgroundGrain * 100)}%`;
-    angle.parentElement!.querySelector('output')!.value = degrees;
-    angle.setAttribute('aria-valuetext', degrees);
-    grain.parentElement!.querySelector('output')!.value = percent;
-    grain.setAttribute('aria-valuetext', percent);
+    dither.checked = config.backgroundDither;
+    setRange(angle, config.backgroundAngle, '°');
+    setRange(grain, Math.round(config.backgroundGrain * 100), '%');
+    setRange(influence, Math.round(config.backgroundInfluence * 100), '%');
     background.querySelector('.texture-help')!.textContent = gradient
       ? 'Dithering softens color bands. Grain adds a fixed speckled texture.'
       : 'Grain adds a fixed speckled texture.';
@@ -212,7 +269,14 @@ function addColorControls(container: HTMLElement) {
     apply({ ...config, ...patch });
     syncBackground();
   }
-  fill.addEventListener('change', () => editBackground({ backgroundMode: fill.value as ParticleConfig['backgroundMode'] }));
+  fill.addEventListener('change', () => {
+    const backgroundMode = fill.value as ParticleConfig['backgroundMode'];
+    const backgroundMotion = backgroundMode === 'mesh' && config.backgroundMotion === 'off' ? 'formation' : config.backgroundMotion;
+    editBackground({ backgroundMode, backgroundMotion });
+  });
+  motion.addEventListener('change', () => editBackground({ backgroundMotion: motion.value as ParticleConfig['backgroundMotion'] }));
+  ripples.addEventListener('change', () => editBackground({ backgroundRipples: ripples.checked }));
+  influence.addEventListener('input', () => editBackground({ backgroundInfluence: influence.valueAsNumber / 100 }));
   angle.addEventListener('input', () => editBackground({ backgroundAngle: angle.valueAsNumber }));
   grain.addEventListener('input', () => editBackground({ backgroundGrain: grain.valueAsNumber / 100 }));
   dither.addEventListener('change', () => editBackground({ backgroundDither: dither.checked }));
@@ -277,7 +341,7 @@ function buildPane() {
   } else if (activePanel === 'motion') {
     if (config.mode === 'loop') {
       bind('duration', 'Loop seconds', 'Duration of the seamless cycle.');
-      $('control-help').textContent = 'Loop motion is periodic. Duration sets the pace; flow forces and pointer interaction are disabled.';
+      $('control-help').textContent = 'Duration sets the pace of the loop. Use Move below the preview to place the formation.';
     } else bind('speed', 'Speed', 'Simulation speed. Higher values evolve more quickly.');
     bind('turbulence', 'Turbulence', 'Strength of the organic noise field.');
     bind('noiseScale', 'Noise scale', 'Low values make broad currents; high values add small details.');
@@ -308,6 +372,7 @@ $('canvas-host').addEventListener('particleflow:warning', (event) => {
 });
 try { effect = createParticleFlow($('canvas-host'), config); config = effect.getConfig(); }
 catch (error) {
+  $<HTMLButtonElement>('move-formation').disabled = true;
   $('stage-message').textContent = error instanceof Error ? error.message : 'Unable to initialize graphics.';
   $('stage-message').hidden = false;
   wantsPlaying = false;
@@ -365,6 +430,7 @@ fullscreenButton.addEventListener('click', async () => {
   if (document.fullscreenEnabled && stage.requestFullscreen) {
     try {
       await stage.requestFullscreen();
+      if (!$('placement-surface').hidden) $('placement-surface').focus({ preventScroll: true });
       return;
     } catch { /* Some embedded browsers reject fullscreen. Use their full viewport. */ }
   }
@@ -450,4 +516,4 @@ $('export-button').addEventListener('click', () => {
   $('copy-code').addEventListener('click', async () => { try { await navigator.clipboard.writeText(embedCode()); $('copy-code').textContent = 'Copied'; } catch { toast('Clipboard is unavailable. Select and copy the code below.'); } });
 });
 $('about-button').addEventListener('click', () => openDialog('A LITTLE UNDER THE SURFACE', `<h2>Rules, with room<br>for surprise.</h2><p>Every dot is calculated live. A formation gives it somewhere to start; a field of mathematical noise gives it somewhere to go.</p><div class="about-modes"><div><h3>Flow</h3><p>Particles follow currents, swirl, and respond to forces. Shape hold pulls them home. A seed repeats the starting conditions, though trajectories can differ between devices.</p></div><div><h3>Loop</h3><p>Every position follows a periodic formula. After the chosen duration, it returns seamlessly. Pointer forces stay off, and settings must remain unchanged during a cycle.</p></div></div><p>Inspired by TRM’s particle artwork. Built independently with Three.js, Tweakpane, and Ashima / stegu noise. No prerecorded animation or AI service.</p><p class="export-note">For slower devices, try Echo · light. Loop mode uses less computation. Hover over a control for a description.</p>`));
-if (import.meta.hot) import.meta.hot.dispose(() => { effect?.destroy(); pane?.dispose(); colorPicker.dispose(); clearTimeout(toastTimer); });
+if (import.meta.hot) import.meta.hot.dispose(() => { placement.dispose(); effect?.destroy(); pane?.dispose(); colorPicker.dispose(); clearTimeout(toastTimer); });

@@ -25,7 +25,15 @@ The build produces the studio in `dist/` and the independent renderer in `dist/e
 
 Pick a starting preset, then use **Look**, **Shape**, **Motion**, and **View**. **Hide controls** collapses the inspector. **Expand preview** shows the artwork alone. Press Escape or click the artwork to return. Pause freezes time. Restart recreates the initial state and preserves your playback setting.
 
-Under **Look → Background fill**, choose **Solid**, **Linear gradient**, or **Radial gradient**. Gradients use two color swatches. **Angle** rotates a linear gradient. Under **Texture**, **Dither gradient** softens visible color bands and **Grain** adds stationary texture. **Transparent background** reveals the host page while retaining your fill settings. Older presets open with their original solid color, zero grain, and dithering off. Named presets and settings JSON store these choices for reuse in the studio or an embed.
+Under **Look → Background fill**, choose a solid color, a two-color linear or radial gradient, or a **Mesh gradient** with three editable colors. **Angle** sets the starting direction of a linear gradient. Under **Texture**, **Dither gradient** softens color bands and **Grain** adds stationary texture. **Transparent background** reveals the host page and retains your fill settings.
+
+Select **Mesh gradient** on **Tidal** to see its three colors bend with the wave sheet. Under **Gradient motion**, **Follow formation** adapts the gradient to the particle family. With it selected, turn on **Ripples** to send a water-like pulse outward from the formation’s center. Near the particles, each wave takes on the formation’s proportions. Farther out it grows rounder. The wave displaces the gradient’s existing colors. **Particle influence** controls how strongly the particles move the fill. The standalone **Ripples** motion gives you the original radial ripple.
+
+Enable **Move** beside **Flow / Loop** and drag the preview to place the formation. Arrow keys nudge it by 1% of the canvas, and Shift with an arrow moves it by 5%. **Recenter** brings it back to the middle. Placement works while paused, and saved presets, website embeds, and GIFs retain it. In an embed, `effect.update({ positionX: 0.2, positionY: -0.1 })` moves the formation 20% of the viewport width right and 10% of its height up from center.
+
+To try a six-petal example, use **Import** and choose [petal-ripples.json](public/presets/petal-ripples.json). Toggle **Ripples** to compare the original motion with a pulse shaped by the petals, then drag the formation to move its source.
+
+The renderer samples particle positions on the GPU. In Flow it reads the live simulation, including movement caused by pointer forces. In Loop it samples the same seeded paths at the same phase as the visible dots. Saved presets, JSON, website embeds, and GIFs use the same gradient settings. Older presets keep their original fill and open with gradient motion off.
 
 - **Flow** integrates position and velocity on the GPU at a fixed 1/60 simulation-second step. Time-based noise, swirl, shape attraction, and optional pointer forces influence motion. Lifetimes and distance bounds respawn particles so the system cannot drift indefinitely.
 - **Loop** calculates positions directly from a periodic phase. Duration determines the period; Flow speed and pointer forces are not used. Every family has a periodic interpretation. Seamlessness requires unchanged settings and camera during a cycle; this is not a recording of a Flow simulation.
@@ -37,7 +45,7 @@ Under **Look → Background fill**, choose **Solid**, **Linear gradient**, or **
 
 Open **Export effect → Seamless GIF**. Choose a **Long edge** of 320, 480, or 640 pixels, a **Frame rate** of 12, 20, or 25 fps, and a **Duration** of 2–60 seconds. Select **Create GIF**, then **Download GIF**. The animation keeps the preview’s aspect ratio and repeats indefinitely.
 
-Flow compositions export as their periodic Loop interpretation. Switch to **Loop** to preview the movement. The GIF uses the current seed, particle colors, and background settings, including gradient, texture, and transparency. GIF supports up to 256 palette entries and one transparent entry, so soft edges and smooth gradients can look different from the live preview.
+Flow compositions export as their periodic Loop interpretation. Switch to **Loop** to preview the movement. The GIF uses the current seed, particle colors, and background settings, including gradient, texture, and transparency. The exporter builds a shared palette of up to 256 colors from several phases of the original animation. Fine, fixed-position color dithering smooths transitions between palette shades automatically. The **Grain** control is independent, so you can leave it at zero for a clean gradient.
 
 ## Embed in any website
 
@@ -50,6 +58,9 @@ Open **Export effect → Website embed & settings** to download the renderer, se
   const response = await fetch('./particle-flow.json');
   const config = await response.json();
   const effect = createParticleFlow(document.querySelector('#particles'), config);
+  // Switch to a particle-driven mesh with a warm third color.
+  // effect.update({ backgroundMode: 'mesh', backgroundMotion: 'formation',
+  //   backgroundAccent: '#866347', backgroundInfluence: 0.75, transparent: false });
   // Later, update just the values you need:
   effect.update({ colorA: '#ffffff', transparent: true });
   // effect.pause(); effect.play(); effect.restart();

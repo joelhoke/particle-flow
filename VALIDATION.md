@@ -1,8 +1,8 @@
-# Validation — November 30, 2026
+# Validation — December 1, 2026
 
 ## Completed
 
-- Eight tests pass with `npm test`, covering configuration round trips (including gradients and texture), defaults for older presets, rejection of invalid inputs, seed determinism and density prefixes, preservation during randomization, periodic phase/derivative continuity, and immutable defaults.
+- Fifteen tests pass with `npm test`. Ten cover configuration, placement, seeds, and loop behavior. Five cover GIF color precision, gradient dithering, isolated particle highlights, frame-order stability, and transparency.
 - `npm run build`: TypeScript, Vite studio build, standalone ES module, and declaration generation pass.
 - Actual GPU framebuffer checks pass for all five formations: visible output, animated output, and three seamless two-second Loop cycles. Mean byte differences at the repeat boundary were 0 for rings/vortex/cloud, 0.00003 for waves, and 0.00007 for ribbons on a 0–255 channel scale.
 - Flow remains visible after 60 simulated seconds at maximum turbulence/swirl and zero shape hold. Same-seed restarts produce identical initial framebuffers on the tested device.
@@ -14,6 +14,13 @@
 - The in-app browser showed only artwork in fullscreen. Clicking the canvas restored the editor. The gradient controls and GIF export dialog fit a 390-pixel viewport.
 - GPU comparisons verified both gradient types, linear rotation, independent dithering and stationary grain, and restoration after transparency. Raw export frames matched the live textured Loop at its start, midpoint, and wrap.
 - The built studio exported a textured Nebula GIF (24 frames at 12 fps) and transparent Tidal GIF (40 frames at 20 fps). FFmpeg decoded both 320 × 174 files. Each had exactly 2 seconds of frames, an infinite repeat count, and a last-to-first frame difference within its ordinary adjacent-frame range. Export cancellation also passed.
+- In the in-app browser, framebuffer comparisons isolated the background from the dots. The third mesh color, formation responses, pause, zero influence, and repeat boundaries passed. Applying a pointer force to Flow particles changed the background at the same simulation time and seed. The standalone module also rendered the moving mesh.
+- Tidal with a wave-driven mesh and Orbit with a spinning linear gradient each exported as 480 × 261 GIFs with 80 frames, a four-second duration, and infinite repetition. For both files the last-to-first change fell within the range measured between consecutive frames.
+- The same four-second Tidal mesh was exported again with full-precision palette training and fixed spatial color dithering. Compared with the original WebGL capture, average background color error across 8 × 8 patches on the first frame fell from 1.71 to 0.25 on the 0–255 RGB scale. The original and smoother GIFs were 3.05 MB and 5.72 MB respectively.
+- With the extra ripples switched off, the four-second Tidal mesh with Follow formation exported byte-for-byte identically to the earlier reference GIF. Both 80-frame files had SHA-256 `41638acb63b047cd9a1914acd1e3ad3f1c39cff13426c4dd0054215fde5e814c`.
+- With Follow formation and Ripples enabled, rotating a tilted ring’s projected long axis from horizontal to vertical also rotated the direction of greatest wave travel. GPU comparisons verified that a single-color mesh stays uniform, a multicolor mesh keeps intermediate shades, and the combined motion responds to both the wave sheet and the radial pulse.
+- The live and exported frames matched at the start, midpoint, and repeat of a positioned Loop with the combined effect. The six-petal preset also exported as a 480 × 261 GIF with 100 frames over five seconds.
+- In the built editor, dragging a six-petal composition changed its horizontal and vertical position from 62% / 56% to 44% / 66%. After recentering, Shift+Right and Down moved it to 55% / 51%.
 
 ## Performance
 

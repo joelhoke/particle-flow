@@ -30,7 +30,7 @@ export async function encodeLoopGif(options: LoopGifOptions): Promise<Blob> {
     const rgba = await renderFrame(index, frameCount);
     signal?.throwIfAborted();
     if (rgba.byteLength !== width * height * 4) throw new Error('GIF frame dimensions changed during export.');
-    // gifenc expects a tightly packed buffer. Support views with byte offsets too.
+    // The worker consumes tightly packed pixels. Copy views with byte offsets.
     return rgba.buffer instanceof ArrayBuffer && rgba.byteLength === rgba.buffer.byteLength
       ? rgba.buffer : new Uint8Array(rgba).buffer;
   }

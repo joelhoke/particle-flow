@@ -7,9 +7,14 @@ export interface ParticleConfig {
   seed: number;
   count: number;
   background: string;
-  backgroundMode: 'solid' | 'linear' | 'radial';
+  backgroundMode: 'solid' | 'linear' | 'radial' | 'mesh';
   backgroundEnd: string;
+  backgroundAccent: string;
   backgroundAngle: number;
+  backgroundMotion: 'off' | 'formation' | 'spin' | 'ripple' | 'wave';
+  /** Add a shape-guided water ripple to the formation's gradient motion. */
+  backgroundRipples: boolean;
+  backgroundInfluence: number;
   backgroundDither: boolean;
   backgroundGrain: number;
   transparent: boolean;
@@ -39,6 +44,9 @@ export interface ParticleConfig {
   tiltX: number;
   tiltY: number;
   zoom: number;
+  /** Fractions of the viewport from center, positive right and down. */
+  positionX: number;
+  positionY: number;
   pointer: 'off' | 'attract' | 'repel';
   pointerStrength: number;
   pointerRadius: number;
@@ -46,29 +54,32 @@ export interface ParticleConfig {
 export const DEFAULT_CONFIG: Readonly<ParticleConfig> = Object.freeze({
   version: 1, formation: 'rings', mode: 'flow', seed: 4018, count: 32768,
   background: '#080f36', transparent: false,
-  backgroundMode: 'solid', backgroundEnd: '#276071', backgroundAngle: 45,
+  backgroundMode: 'solid', backgroundEnd: '#276071', backgroundAccent: '#604879', backgroundAngle: 45,
+  backgroundMotion: 'off', backgroundRipples: false, backgroundInfluence: 0.75,
   backgroundDither: false, backgroundGrain: 0,
   colorA: '#c8fff1', colorB: '#61d8de', colorC: '#496ccb', gradient: 'radius',
   size: 2.1, sizeVariation: 0.65, opacity: 0.8, glow: 0.3,
   scale: 1, depth: 0.45, rings: 5, spacing: 0.57, thickness: 0.12,
   amplitude: 0.18, frequency: 5, twist: 2, radius: 2.5,
   speed: 0.65, turbulence: 0.24, noiseScale: 0.8, swirl: 0.12, shapeHold: 0.85,
-  duration: 12, tiltX: 12, tiltY: -8, zoom: 1,
+  duration: 12, tiltX: 12, tiltY: -8, zoom: 1, positionX: 0, positionY: 0,
   pointer: 'off', pointerStrength: 2, pointerRadius: 1.5,
 });
 export const ranges = {
-  backgroundAngle: [0, 360], backgroundGrain: [0, 1],
+  backgroundAngle: [0, 360], backgroundGrain: [0, 1], backgroundInfluence: [0, 1],
   seed: [0, 4294967295], count: [2048, 65536], size: [0.5, 8], sizeVariation: [0, 1],
   opacity: [0.05, 1], glow: [0, 1], scale: [0.4, 1.8], depth: [0, 3],
   rings: [1, 10], spacing: [0.15, 0.8], thickness: [0.01, 0.5],
   amplitude: [0, 1.5], frequency: [1, 12], twist: [-6, 6], radius: [0.5, 4],
   speed: [0.05, 2], turbulence: [0, 2], noiseScale: [0.1, 3], swirl: [-2, 2],
   shapeHold: [0, 1], duration: [2, 60], tiltX: [-75, 75], tiltY: [-75, 75],
-  zoom: [0.4, 2], pointerStrength: [0, 8], pointerRadius: [0.2, 4],
+  zoom: [0.4, 2], positionX: [-0.5, 0.5], positionY: [-0.5, 0.5],
+  pointerStrength: [0, 8], pointerRadius: [0.2, 4],
 } as const;
 const integerKeys = new Set(['seed', 'count', 'rings', 'frequency']);
 const enums: Record<string, readonly string[]> = {
-  backgroundMode: ['solid', 'linear', 'radial'],
+  backgroundMode: ['solid', 'linear', 'radial', 'mesh'],
+  backgroundMotion: ['off', 'formation', 'spin', 'ripple', 'wave'],
   formation: formations, mode: ['flow', 'loop'], gradient: ['radius', 'height', 'depth'],
   pointer: ['off', 'attract', 'repel'],
 };
@@ -87,7 +98,7 @@ export function validateConfig(input: unknown, base: Readonly<ParticleConfig> = 
       }
     } else if (enums[key]) {
       if (typeof value !== 'string' || !enums[key].includes(value)) throw new Error(`Invalid ${key}.`);
-    } else if (key === 'transparent' || key === 'backgroundDither') {
+    } else if (key === 'transparent' || key === 'backgroundDither' || key === 'backgroundRipples') {
       if (typeof value !== 'boolean') throw new Error(`${key} must be true or false.`);
     } else if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) {
       throw new Error(`${key} must be a six-digit hex color.`);

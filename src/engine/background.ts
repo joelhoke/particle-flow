@@ -1,61 +1,64 @@
-import { Color, Mesh, PlaneGeometry, Scene, ShaderMaterial } from 'three';
+import { Color, Matrix4, Mesh, PlaneGeometry, Scene, ShaderMaterial, Vector2 } from 'three';
+import { backgroundFragment, movingBackgroundVertex, stillBackgroundVertex } from './background-shaders';
 import type { ParticleConfig } from './config';
+import type { ParticleScene } from './particle-scene';
 
-// A clip-space quad keeps the background fixed while the formation tilts or zooms.
+const responses = { off: 0, spin: 1, ripple: 2, wave: 3, fold: 4, drift: 5 };
+const formationResponse = { rings: 'ripple', waves: 'wave', ribbons: 'fold', vortex: 'spin', cloud: 'drift' } as const;
+
+// The first two pairs span opposing vortex arms. The last pair spans different
+// heights/depths on a sheet or a ribbon. Match real seeds so every probe is a dot.
+const probeTargets = [
+  [0.12, 0.65, 0.44], [0.62, 0.65, 0.44],
+  [0.37, 0.65, 0.44], [0.87, 0.65, 0.44],
+  [0.28, 0.18, 0.18], [0.72, 0.83, 0.82],
+];
+
+function findProbeUvs(particles: ParticleScene): Vector2[] {
+  const seeds = particles.points.geometry.getAttribute('seed');
+  // Every supported density includes this prefix, so editing count keeps the drivers.
+  const candidates = Math.min(512, seeds.count);
+  return probeTargets.map(([x, y, z]) => {
+    let nearest = 0;
+    let bestDistance = Infinity;
+    for (let i = 0; i < candidates; i++) {
+      const dx = seeds.getX(i) - x;
+      const dy = seeds.getY(i) - y;
+      const dz = seeds.getZ(i) - z;
+      const distance = 2 * dx * dx + dy * dy + 0.4 * dz * dz;
+      if (distance < bestDistance) {
+        nearest = i;
+        bestDistance = distance;
+      }
+    }
+    return new Vector2((nearest % particles.width + 0.5) / particles.width,
+      (Math.floor(nearest / particles.width) + 0.5) / particles.height);
+  });
+}
+
 export function createParticleBackground(scene: Scene) {
   const uniforms = {
     startColor: { value: new Color() },
     endColor: { value: new Color() },
+    accentColor: { value: new Color() },
     mode: { value: 0 },
     angle: { value: 0 },
     aspect: { value: 1 },
     ditherStrength: { value: 0 },
     grain: { value: 0 },
+    response: { value: 0 },
+    influence: { value: 0 },
+    placement: { value: new Vector2() },
+    probeUv: { value: [] as Vector2[] },
+    particleWorld: { value: new Matrix4() },
   };
-  const material = new ShaderMaterial({
-    uniforms,
-    depthTest: false,
-    depthWrite: false,
-    toneMapped: false,
-    vertexShader: `
-      varying vec2 screenUv;
-      void main() {
-        screenUv = uv;
-        gl_Position = vec4(position.xy, 0.0, 1.0);
-      }
-    `,
-    fragmentShader: `
-      varying vec2 screenUv;
-      uniform vec3 startColor, endColor;
-      uniform float mode, angle, aspect, ditherStrength, grain;
-      // Integer noise stays fixed in screen space throughout the entire loop.
-      float hashPixel(uvec2 pixel) {
-        uint n = pixel.x * 1597334677u ^ pixel.y * 3812015801u;
-        n = (n ^ (n >> 16u)) * 2246822519u;
-        return float(n ^ (n >> 13u)) / 4294967295.0;
-      }
-      void main() {
-        vec2 extent = vec2(aspect, 1.0);
-        vec2 point = (screenUv - 0.5) * extent;
-        float t = 0.0;
-        if (mode > 1.5) {
-          t = 2.0 * length(point) / length(extent);
-        } else if (mode > 0.5) {
-          vec2 direction = vec2(cos(angle), sin(angle));
-          t = 0.5 + dot(point, direction) / dot(extent, abs(direction));
-        }
-        gl_FragColor = vec4(mix(startColor, endColor, clamp(t, 0.0, 1.0)), 1.0);
-        #include <colorspace_fragment>
-        // Apply small offsets after display encoding, before 8-bit quantization.
-        uvec2 pixel = uvec2(gl_FragCoord.xy);
-        float dither = hashPixel(pixel) - 0.5;
-        float textureGrain = hashPixel(pixel + uvec2(517u, 233u)) - 0.5;
-        gl_FragColor.rgb += vec3(dither * ditherStrength / 255.0 + textureGrain * grain * 0.14);
-      }
-    `,
-  });
+  const materialOptions = { uniforms, depthTest: false, depthWrite: false, toneMapped: false, fragmentShader: backgroundFragment };
+  const still = new ShaderMaterial({ ...materialOptions, vertexShader: stillBackgroundVertex });
+  const movingOptions = { ...materialOptions, vertexShader: movingBackgroundVertex };
+  const moving = new ShaderMaterial({ ...movingOptions, uniforms: { ...uniforms }, defines: { PARTICLE_RESPONSE: 1 } });
+  const pulsing = new ShaderMaterial({ ...movingOptions, uniforms: { ...uniforms }, defines: { PARTICLE_RESPONSE: 1, FORMATION_PULSE: 1 } });
   const geometry = new PlaneGeometry(2, 2);
-  const quad = new Mesh(geometry, material);
+  const quad = new Mesh(geometry, still);
   quad.frustumCulled = false;
   quad.renderOrder = -1;
   quad.visible = false;
@@ -65,19 +68,38 @@ export function createParticleBackground(scene: Scene) {
   };
   scene.add(quad);
   return {
+    bindParticles(particles: ParticleScene) {
+      // Share the actual uniform objects: positions changes ping-pong target every
+      // simulation step, and phase advances separately for random-access GIF frames.
+      Object.assign(moving.uniforms, particles.uniforms);
+      Object.assign(pulsing.uniforms, particles.uniforms);
+      uniforms.particleWorld.value = particles.points.matrixWorld;
+      uniforms.probeUv.value = findProbeUvs(particles);
+    },
     update(config: ParticleConfig) {
-      quad.visible = !config.transparent && (config.backgroundMode !== 'solid' || config.backgroundGrain > 0);
+      const fill = config.backgroundMode;
+      const response = config.backgroundMotion === 'formation' ? formationResponse[config.formation] : config.backgroundMotion;
+      quad.visible = !config.transparent && (fill !== 'solid' || config.backgroundGrain > 0);
+      const reactive = fill !== 'solid' && response !== 'off' && config.backgroundInfluence > 0;
+      const pulse = config.backgroundMotion === 'formation' && config.backgroundRipples;
+      quad.material = reactive ? (pulse ? pulsing : moving) : still;
+      uniforms.placement.value.set(config.positionX, -config.positionY);
       uniforms.startColor.value.set(config.background);
       uniforms.endColor.value.set(config.backgroundEnd);
-      uniforms.mode.value = ['solid', 'linear', 'radial'].indexOf(config.backgroundMode);
+      uniforms.accentColor.value.set(config.backgroundAccent);
+      uniforms.mode.value = ['solid', 'linear', 'radial', 'mesh'].indexOf(fill);
       uniforms.angle.value = config.backgroundAngle * Math.PI / 180;
-      uniforms.ditherStrength.value = config.backgroundDither && config.backgroundMode !== 'solid' ? 1 : 0;
+      uniforms.ditherStrength.value = config.backgroundDither && fill !== 'solid' ? 1 : 0;
       uniforms.grain.value = config.backgroundGrain;
+      uniforms.response.value = responses[response];
+      uniforms.influence.value = config.backgroundInfluence;
     },
     dispose() {
       quad.removeFromParent();
       geometry.dispose();
-      material.dispose();
+      still.dispose();
+      moving.dispose();
+      pulsing.dispose();
     },
   };
 }

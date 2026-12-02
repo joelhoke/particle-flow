@@ -1,6 +1,7 @@
 import { createParticleFlow, type ParticleFlow } from '../src/engine';
 import { formations, DEFAULT_CONFIG, ranges } from '../src/engine/config';
 import { createLoopCapture } from '../src/engine/loop-capture';
+import { verifyWaterRipples } from './ripples';
 
 const output = document.querySelector<HTMLPreElement>('#results')!;
 const host = document.querySelector<HTMLDivElement>('#fixture')!;
@@ -72,6 +73,91 @@ function verifyBackground(effect: ParticleFlow, step: () => void) {
   log('PASS linear/radial gradient colors and direction, static grain and dither, transparent background override/restoration.');
 }
 
+// Use the transparent render as a mask so the moving dots cannot make a
+// stationary background pass a motion test. The fake clock stays still here.
+function backgroundFrame(effect: ParticleFlow) {
+  const frame = pixels();
+  effect.update({ transparent: true });
+  const mask = pixels();
+  effect.update({ transparent: false });
+  for (let i = 3; i < frame.length; i += 4) frame[i] = mask[i];
+  return frame;
+}
+function backgroundDifference(a: Uint8Array, b: Uint8Array) {
+  let delta = 0, samples = 0;
+  for (let i = 0; i < a.length; i += 4 * 31) {
+    if (a[i + 3] || b[i + 3]) continue;
+    delta += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+    samples++;
+  }
+  assert(samples > 100, 'Too few unobscured samples for a background comparison');
+  return delta / (3 * samples);
+}
+
+function verifyGradientMotion(effect: ParticleFlow, step: (ms?: number) => void) {
+  const mesh = { ...DEFAULT_CONFIG, count: 2048, duration: 2, backgroundMode: 'mesh', backgroundInfluence: 1,
+    background: '#07121f', backgroundEnd: '#00c4ff', backgroundAccent: '#f03281' } as const;
+  function advance(frames: number) {
+    effect.play(); step();
+    // Exact sixteenths of a second allow two simulations to share the same timestamps.
+    for (let i = 0; i < frames; i++) step(62.5);
+    effect.pause();
+  }
+  effect.update({ ...mesh, mode: 'loop', backgroundMotion: 'off' });
+  effect.restart();
+  const still = backgroundFrame(effect);
+  effect.update({ backgroundAccent: '#90ff16' });
+  assert(backgroundDifference(still, backgroundFrame(effect)) > 1, 'Mesh accent color has little or no effect');
+  effect.update({ backgroundAccent: mesh.backgroundAccent });
+  effect.update({ backgroundRipples: true });
+  advance(8);
+  assert(backgroundDifference(still, backgroundFrame(effect)) < 0.01, 'Still mesh changed with the ripple option enabled');
+  effect.update({ backgroundMotion: 'formation', backgroundInfluence: 0 });
+  assert(backgroundDifference(still, backgroundFrame(effect)) < 0.01, 'Zero influence changed the still mesh');
+  effect.update({ backgroundRipples: false });
+
+  const responses = [
+    ['rings', 'mesh', 'formation'], ['waves', 'mesh', 'wave'], ['ribbons', 'mesh', 'formation'],
+    ['vortex', 'linear', 'spin'], ['vortex', 'mesh', 'formation'], ['cloud', 'radial', 'ripple'],
+  ] as const;
+  for (const [formation, backgroundMode, backgroundMotion] of responses) {
+    effect.update({ formation, backgroundMode, backgroundMotion, backgroundInfluence: 1 });
+    effect.restart();
+    const start = backgroundFrame(effect);
+    advance(8);
+    const quarter = backgroundFrame(effect);
+    const travel = backgroundDifference(start, quarter);
+    assert(travel > 0.1, `${formation}/${backgroundMotion} background did not visibly move (mean RGB change ${travel})`);
+    step(100);
+    assert(backgroundDifference(quarter, backgroundFrame(effect)) < 0.01, 'Paused background moved');
+    advance(24);
+    assert(backgroundDifference(start, backgroundFrame(effect)) < 0.04, `${formation}/${backgroundMotion} background failed to repeat`);
+  }
+  log('PASS mesh accent, stationary background, zero influence, gradient motion and repeat across formations and fills.');
+
+  // Compare Flow frames at the same simulation time. Only the pointer force on
+  // particles differs, so a background driven solely by a clock would fail.
+  effect.update({ ...mesh, mode: 'flow', formation: 'cloud', backgroundMotion: 'formation',
+    pointer: 'attract', pointerStrength: 8, pointerRadius: 4, speed: 1, shapeHold: 0.2 });
+  const canvas = host.querySelector('canvas')!;
+  canvas.dispatchEvent(new PointerEvent('pointerleave'));
+  effect.restart();
+  advance(16);
+  const original = backgroundFrame(effect);
+  const time = effect.getStats().time;
+  effect.restart();
+  const bounds = canvas.getBoundingClientRect();
+  canvas.dispatchEvent(new PointerEvent('pointermove', {
+    clientX: bounds.left + bounds.width * 0.58, clientY: bounds.top + bounds.height * 0.42,
+  }));
+  advance(16);
+  assert(Math.abs(effect.getStats().time - time) < 1e-8, 'Flow comparison used different simulation times');
+  const response = backgroundDifference(original, backgroundFrame(effect));
+  assert(response > 0.05, `Mesh did not respond to displaced Flow particles (mean RGB change ${response})`);
+  canvas.dispatchEvent(new PointerEvent('pointerleave'));
+  log('PASS Flow mesh changes when a pointer displaces particles at a fixed comparison time.');
+}
+
 function verifyCapture(effect: ParticleFlow, step: () => void) {
   const canvas = host.querySelector('canvas')!;
   const comparisonCanvas = document.createElement('canvas');
@@ -83,8 +169,10 @@ function verifyCapture(effect: ParticleFlow, step: () => void) {
     comparison.drawImage(canvas, 0, 0);
     return comparison.getImageData(0, 0, canvas.width, canvas.height).data;
   }
-  effect.update({ formation: 'waves', transparent: false, mode: 'loop', duration: 2, zoom: 1,
-    backgroundMode: 'linear', backgroundGrain: 0.4, backgroundDither: true, backgroundAngle: 60 });
+  effect.update({ ...DEFAULT_CONFIG, count: 4096, formation: 'waves', transparent: false, mode: 'loop', duration: 2,
+    zoom: 0.85, positionX: -0.14, positionY: 0.11,
+    backgroundMode: 'mesh', backgroundMotion: 'formation', backgroundRipples: true,
+    backgroundInfluence: 1, backgroundGrain: 0.4, backgroundDither: true });
   effect.restart();
   // A Flow composition must use the same periodic interpretation as its Loop preview.
   const capture = createLoopCapture({ ...effect.getConfig(), mode: 'flow' }, {
@@ -99,6 +187,9 @@ function verifyCapture(effect: ParticleFlow, step: () => void) {
     assert(difference(first, half) > 0.03, 'GIF snapshot never advances');
     const final = capture.renderFrame(count - 1, count);
     assert(difference(first, final) > 0.001, 'GIF duplicated its first frame at the seam');
+    const before = capture.renderFrame(239, 240), beforePrevious = capture.renderFrame(238, 240), after = capture.renderFrame(1, 240);
+    const neighborDelta = Math.max(difference(first, after), difference(beforePrevious, before));
+    assert(difference(before, first) < 1.6 * neighborDelta + 0.1, 'Mesh capture jumped at the loop seam');
     assert(difference(first, capture.renderFrame(0, count)) === 0, 'Offline capture depends on frame visitation order');
     assert(!effect.getStats().running && effect.getStats().time === 0, 'Capture changed live time or playback');
     effect.play(); step();
@@ -117,7 +208,7 @@ function verifyCapture(effect: ParticleFlow, step: () => void) {
     const image = alphaCapture.renderFrame(0, 12);
     assert(image[3] === 0 && image.some((value, index) => index % 4 === 3 && value > 0), 'GIF transparent frame lost alpha or particles');
   } finally { alphaCapture.dispose(); }
-  log('PASS offline capture matches the textured Loop preview at start, half-period, and repeat, skips duplicate endpoints, preserves playback and transparency.');
+  log('PASS GIF capture matches the positioned wave and ripple preview at start, half-period, and repeat, skips duplicate endpoints, preserves playback and transparency.');
 }
 document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
   const button = document.querySelector<HTMLButtonElement>('#run')!;
@@ -157,6 +248,10 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
     assert(!effect.getStats().running, 'Restart changed pause state');
     log('PASS pause freezes time; restart resets time and preserves pause.');
     verifyBackground(effect, step);
+    verifyGradientMotion(effect, step);
+    const active = effect;
+    verifyWaterRipples(active, host.querySelector('canvas')!, () => backgroundFrame(active), step);
+    log('PASS water ripples have radial crests, preserve the selected palette, layer with formation motion, and move with the particles in Flow and Loop.');
     verifyCapture(effect, step);
     effect.play(); step();
     host.style.transform = 'translateY(3000px)'; await wait(100);
@@ -166,7 +261,7 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
     host.style.transform = ''; await wait(100); step();
     assert(effect.getStats().running, 'Visible renderer did not resume');
     log('PASS offscreen pause and visible resume.');
-    effect.update({ mode: 'flow', formation: 'cloud', turbulence: 2, swirl: 2, shapeHold: 0, speed: 2, pointer: 'repel', pointerStrength: 8 });
+    effect.update({ ...DEFAULT_CONFIG, count: 2048, mode: 'flow', formation: 'cloud', turbulence: 2, swirl: 2, shapeHold: 0, speed: 2, pointer: 'repel', pointerStrength: 8 });
     effect.play(); step();
     assert(effect.getStats().mode === 'flow', 'GPU simulation unavailable');
     for (let frame = 0; frame < 1800; frame++) {
@@ -220,11 +315,17 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
     log('PASS WebGL-unavailable error is actionable and leaves no canvas.');
     const libraryUrl = '/dist/embed/particle-flow.js';
     const bundled = await import(/* @vite-ignore */ libraryUrl);
-    effect = bundled.createParticleFlow(host, { mode: 'loop', count: 2048, transparent: true });
+    effect = bundled.createParticleFlow(host, { mode: 'loop', count: 2048, transparent: true,
+      backgroundMode: 'mesh', backgroundMotion: 'formation', backgroundInfluence: 1 });
     await settle(); effect!.pause(); effect!.restart();
     assert(pixels().some((v, i) => i % 4 !== 3 && v > 80), 'Bundled renderer has no output');
+    effect!.update({ transparent: false });
+    const embeddedMesh = backgroundFrame(effect!);
+    effect!.play(); step();
+    for (let frame = 0; frame < 8; frame++) step(100);
+    assert(backgroundDifference(embeddedMesh, backgroundFrame(effect!)) > 0.05, 'Bundled renderer mesh failed to move');
     effect!.destroy();
-    log('PASS self-contained production ES module mounts and renders independently.');
+    log('PASS self-contained production ES module mounts and renders the moving mesh independently.');
     log('ALL BROWSER CHECKS PASSED');
   } catch (error) { log(`FAIL ${error instanceof Error ? error.message : error}`); }
   finally {

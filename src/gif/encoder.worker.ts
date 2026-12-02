@@ -1,19 +1,13 @@
-import { GIFEncoder, applyPalette, quantize } from 'gifenc';
+import { GIFEncoder } from 'gifenc';
+import { createGifColorMapper } from './map-colors';
+import { buildGifPalette } from './palette';
 import type { GifSettings, EncoderRequest, EncoderResponse } from './protocol';
 
 const encoder = GIFEncoder();
 let settings: GifSettings;
 let colors: number[][];
+let mapColors: ReturnType<typeof createGifColorMapper>;
 let completed = 0;
-
-// GIF represents alpha with one transparent palette index. Fixed, screen-space
-// coverage preserves soft particles without introducing random flicker each frame.
-const bayer4 = [
-   0,  8,  2, 10,
-  12,  4, 14,  6,
-   3, 11,  1,  9,
-  15,  7, 13,  5,
-];
 
 function reply(message: EncoderResponse, transfer: Transferable[] = []) {
   self.postMessage(message, { transfer });
@@ -22,16 +16,7 @@ function reply(message: EncoderResponse, transfer: Transferable[] = []) {
 function encodeFrame(rgba: Uint8Array) {
   const { width, height, transparent, frameCount, durationCentiseconds } = settings;
   const first = completed === 0;
-  const indices = applyPalette(rgba, colors);
-  if (transparent) {
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const i = y * width + x;
-        const threshold = (bayer4[(y % 4) * 4 + x % 4] + 0.5) * 16;
-        indices[i] = rgba[4 * i + 3] > threshold ? indices[i] + 1 : 0;
-      }
-    }
-  }
+  const indices = mapColors(rgba, width, transparent);
   // Round frame boundaries, so a 12 fps export gets 8/9 cs delays and the
   // complete animation lasts exactly the requested GIF-representable duration.
   const boundary = (index: number) => Math.round(index * durationCentiseconds / frameCount);
@@ -52,7 +37,8 @@ self.onmessage = (event: MessageEvent<EncoderRequest>) => {
   try {
     if (event.data.type === 'start') {
       settings = event.data.settings;
-      colors = quantize(new Uint8Array(event.data.colorSamples), settings.transparent ? 255 : 256);
+      colors = buildGifPalette(new Uint8Array(event.data.colorSamples), settings.transparent ? 255 : 256, settings.transparent);
+      mapColors = createGifColorMapper(colors);
     } else {
       encodeFrame(new Uint8Array(event.data.pixels));
     }

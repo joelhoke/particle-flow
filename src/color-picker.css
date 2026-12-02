@@ -49,7 +49,7 @@
 }
 .background-range output { color: #bdcdc4; font-variant-numeric: tabular-nums; }
 .background-texture summary { cursor: pointer; padding: 8px 0; font-size: 14px; }
-.texture-help { margin: 6px 0 12px; font-size: 12px; line-height: 1.5; color: #b4c5bc; }
+.background-help { margin: 6px 0 12px; font-size: 12px; line-height: 1.5; color: #b4c5bc; }
 .studio-color-row:hover { border-color: #91aa99; }
 .studio-color-row code { font: 13px ui-monospace, monospace; color: #bbccc5; }
 .studio-color-chip,.picker-chip {
