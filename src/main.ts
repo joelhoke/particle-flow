@@ -1,6 +1,6 @@
 import { Pane } from 'tweakpane';
 import { createParticleFlow, type ParticleFlow, type ParticleStats } from './engine';
-import { DEFAULT_CONFIG, formations, parsePreset, randomizeConfig, ranges, validateConfig, type ParticleConfig } from './engine/config';
+import { DEFAULT_CONFIG, formations, parsePreset, randomizeConfig, ranges, usesBackgroundRipples, validateConfig, type ParticleConfig } from './engine/config';
 import { presets } from './presets';
 import { createColorPicker } from './color-picker';
 import { mountGifExport } from './gif/export-panel';
@@ -153,8 +153,9 @@ const formationMotionHelp: Record<ParticleConfig['formation'], string> = {
 const gradientMotionHelp = {
   off: '',
   spin: 'Particle motion rotates the gradient around its center.',
-  ripple: 'Waves of color travel outward from the formation’s center.',
+  ripple: 'The center cycles through Background → End color → Accent color → Background. Faster particles send the colors outward faster.',
   wave: 'The particles bend the gradient into waves.',
+  stir: 'Passing particles pull nearby mesh colors along their paths. The folds ease back over about a second.',
 };
 let editingColor: ColorKey = 'colorA';
 const colorPicker = createColorPicker(value => {
@@ -204,6 +205,7 @@ function addColorControls(container: HTMLElement) {
         <select id="background-motion" aria-describedby="background-motion-help">
           <option value="off">Still</option><option value="formation">Follow formation</option>
           <option value="spin">Spin</option><option value="ripple">Ripples</option><option value="wave">Waves</option>
+          <option value="stir">Stir</option>
         </select>
       </label>
       <label class="studio-transparent"><input id="background-ripples" type="checkbox" aria-describedby="background-motion-help">Ripples</label>
@@ -226,6 +228,7 @@ function addColorControls(container: HTMLElement) {
   const fill = background.querySelector<HTMLSelectElement>('#background-fill')!;
   const motionGroup = background.querySelector<HTMLDivElement>('.background-motion')!;
   const motion = background.querySelector<HTMLSelectElement>('#background-motion')!;
+  const stirOption = motion.querySelector<HTMLOptionElement>('[value="stir"]')!;
   const ripples = background.querySelector<HTMLInputElement>('#background-ripples')!;
   const motionHelp = background.querySelector<HTMLParagraphElement>('#background-motion-help')!;
   const influence = background.querySelector<HTMLInputElement>('#background-influence')!;
@@ -240,20 +243,30 @@ function addColorControls(container: HTMLElement) {
   }
   function syncBackground() {
     const gradient = config.backgroundMode !== 'solid';
-    const response = config.backgroundMotion;
+    const mesh = config.backgroundMode === 'mesh';
+    if (mesh && !stirOption.parentElement) motion.append(stirOption);
+    if (!mesh) stirOption.remove();
+    const response = !mesh && config.backgroundMotion === 'stir' ? 'off' : config.backgroundMotion;
     background.hidden = config.transparent;
     fill.value = config.backgroundMode;
     motion.value = response;
     const following = response === 'formation';
-    ripples.parentElement!.hidden = !following;
+    const canLayerRipples = following || response === 'stir';
+    ripples.parentElement!.hidden = !canLayerRipples;
     ripples.checked = config.backgroundRipples;
     secondStop.hidden = !gradient;
-    accentStop.hidden = config.backgroundMode !== 'mesh';
+    accentStop.hidden = !gradient || (!mesh && !usesBackgroundRipples(config));
     motionGroup.hidden = !gradient;
     influence.parentElement!.hidden = response === 'off';
     motionHelp.hidden = response === 'off';
     motionHelp.textContent = following ? formationMotionHelp[config.formation] : gradientMotionHelp[response];
-    if (following) motionHelp.textContent += ' Ripples send a wave outward from the center in the shape of the formation.';
+    if (response === 'stir' && config.backgroundRipples) {
+      motionHelp.textContent = 'Waves cycle outward from the center through Background, End color, and Accent color. Passing particles bend each band along their paths.';
+    } else if (canLayerRipples) {
+      motionHelp.textContent += config.backgroundRipples
+        ? ' ' + gradientMotionHelp.ripple
+        : ' Enable Ripples to send the gradient colors outward in sequence.';
+    }
     angle.parentElement!.hidden = config.backgroundMode !== 'linear';
     dither.parentElement!.hidden = !gradient;
     dither.checked = config.backgroundDither;
@@ -271,7 +284,9 @@ function addColorControls(container: HTMLElement) {
   }
   fill.addEventListener('change', () => {
     const backgroundMode = fill.value as ParticleConfig['backgroundMode'];
-    const backgroundMotion = backgroundMode === 'mesh' && config.backgroundMotion === 'off' ? 'formation' : config.backgroundMotion;
+    let backgroundMotion = config.backgroundMotion;
+    if (backgroundMode === 'mesh' && backgroundMotion === 'off') backgroundMotion = 'formation';
+    if (backgroundMode !== 'mesh' && backgroundMotion === 'stir') backgroundMotion = 'off';
     editBackground({ backgroundMode, backgroundMotion });
   });
   motion.addEventListener('change', () => editBackground({ backgroundMotion: motion.value as ParticleConfig['backgroundMotion'] }));

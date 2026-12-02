@@ -30,10 +30,21 @@ test('existing gradient presets stay still, and every mesh motion choice can be 
   assert.equal(parsePreset('{"version":1,"backgroundMotion":"formation"}').backgroundRipples, false);
   assert.equal(legacy.backgroundAngle, 155);
   assert.equal(legacy.backgroundInfluence, 0.75);
-  for (const motion of ['off', 'formation', 'spin', 'wave', 'ripple']) {
+  for (const motion of ['off', 'formation', 'spin', 'wave', 'ripple', 'stir']) {
     const mesh = validateConfig({ backgroundMode: 'mesh', backgroundMotion: motion, backgroundInfluence: 1 }, legacy);
+    assert.equal(mesh.backgroundMotion, motion);
     assert.deepEqual(parsePreset(JSON.stringify(mesh)), mesh);
   }
+});
+test('saving a placed Stir composition preserves the mesh, seed, and particle influence', () => {
+  const composition = validateConfig({ formation: 'vortex', seed: 3157112742, backgroundMode: 'mesh',
+    backgroundMotion: 'stir', backgroundInfluence: 0.66, positionX: -0.13, positionY: 0.24,
+    background: '#292249', backgroundEnd: '#008084', backgroundAccent: '#9933c6' });
+  assert.deepEqual(parsePreset(JSON.stringify(composition)), composition);
+  assert.equal(randomizeConfig(composition, 342).backgroundMotion, 'stir');
+  const combined = validateConfig({ backgroundRipples: true }, composition);
+  assert.deepEqual(parsePreset(JSON.stringify(combined)), combined);
+  assert.equal(composition.backgroundRipples, false);
 });
 test('placement survives preset round trips and randomization, and older presets are centered', () => {
   const centered = parsePreset('{"version":1,"formation":"waves"}');

@@ -1,9 +1,13 @@
 import { field } from './shaders';
+import { loopRippleDriver } from './loop-ripple';
+import { stirSampling } from './stir-field';
 
 // Each complex pair holds the cosine and sine moments of one angular harmonic.
 const pulseProfile = /* glsl */`
   varying vec3 pulseGroup;
   varying vec4 moments12, moments34, moments56, moments78;
+  varying vec4 waterTravel;
+  uniform float shapePulse;
   vec2 multiplyDirections(vec2 a, vec2 b) {
     return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
   }
@@ -26,8 +30,10 @@ export const movingBackgroundVertex = /* glsl */`
   uniform vec2 probeUv[6];
   varying vec2 screenUv;
   varying vec3 center, arm, crest, edge;
-  #ifdef FORMATION_PULSE
+  #ifdef WATER_RIPPLE
     ${pulseProfile}
+    ${loopRippleDriver}
+    uniform sampler2D flowRippleState;
   #endif
 
   // Coordinates use screen heights for both axes. The third component is
@@ -51,7 +57,7 @@ export const movingBackgroundVertex = /* glsl */`
     float z = (view.z - particleView[3].z) / max(1.0, abs(particleView[3].z));
     return clamp(vec3(xy - placement * vec2(aspect, 1.0), z), -1.5, 1.5);
   }
-  #ifdef FORMATION_PULSE
+  #ifdef WATER_RIPPLE
     // The same particle prefix exists at every density. Evaluate the profile on
     // the four background vertices, keeping the per-pixel work independent of count.
     const int sampleCount = 256;
@@ -62,12 +68,16 @@ export const movingBackgroundVertex = /* glsl */`
       ivec2 dims = textureSize(seedTexture, 0);
       vec2 samples[sampleCount];
       vec2 origin = vec2(0.0);
+      float sumSquared = 0.0;
       for (int i = 0; i < sampleCount; i++) {
         vec2 ref = (vec2(i % dims.x, i / dims.x) + 0.5) / vec2(dims);
         samples[i] = projectProbe(ref, particleView).xy;
         origin += samples[i];
+        sumSquared += dot(samples[i], samples[i]);
       }
       origin /= float(sampleCount);
+      pulseGroup = vec3(origin, sqrt(max(0.0, sumSquared / float(sampleCount) - dot(origin, origin))));
+      if (shapePulse < 0.5) return;
       float totalWeight = 0.0;
       moments12 = vec4(0.0); moments34 = vec4(0.0);
       moments56 = vec4(0.0); moments78 = vec4(0.0);
@@ -84,7 +94,6 @@ export const movingBackgroundVertex = /* glsl */`
         moments78 += weight * vec4(multiplyDirections(h4, h3), multiplyDirections(h4, h4));
         totalWeight += weight;
       }
-      pulseGroup = vec3(origin, sqrt(totalWeight / float(sampleCount)));
       float inv = 1.0 / max(totalWeight, 0.000001);
       moments12 = vec4(quietMoment(inv * moments12.xy), quietMoment(inv * moments12.zw));
       moments34 = vec4(quietMoment(inv * moments34.xy), quietMoment(inv * moments34.zw));
@@ -106,14 +115,24 @@ export const movingBackgroundVertex = /* glsl */`
     arm = (a - b) * 0.5;
     crest = (c - d) * 0.5;
     edge = (e - f) * 0.5;
-    #ifdef FORMATION_PULSE
+    #ifdef WATER_RIPPLE
       measurePulseGroup(particleView);
+      if (loopMode > 0.5) {
+        vec3 loop = loopRippleMotion(phase);
+        // A repeating loop can contain waves emitted during its previous cycle.
+        waterTravel = vec4(loop.xy, 10000.0, loop.z);
+      } else {
+        waterTravel = vec4(texture2D(flowRippleState, vec2(0.5)).rgb, 1.0);
+      }
     #endif
   }
 `;
 
 export const backgroundFragment = /* glsl */`
   varying vec2 screenUv;
+  #ifdef MESH_STIR
+    ${stirSampling}
+  #endif
   uniform vec3 startColor, endColor, accentColor;
   uniform float mode, angle, aspect, ditherStrength, grain;
   uniform vec2 placement;
@@ -146,9 +165,10 @@ export const backgroundFragment = /* glsl */`
   #ifdef PARTICLE_RESPONSE
     uniform float response, influence, formation, phase, frequency, spacing, ringCount, twist, amplitude;
     varying vec3 center, arm, crest, edge;
-    #ifdef FORMATION_PULSE
+    #ifdef WATER_RIPPLE
       ${pulseProfile}
       float pulseDistance(vec2 q, float r) {
+        if (shapePulse < 0.5) return r;
         vec2 axis = q / max(r, 0.00001);
         vec2 h2 = multiplyDirections(axis, axis);
         vec2 h3 = multiplyDirections(h2, axis);
@@ -166,19 +186,57 @@ export const backgroundFragment = /* glsl */`
         float reach = r / (size + 0.28);
         return r - expansion * exp(-0.65 * reach * reach) * profile * inversesqrt(1.0 + profile * profile);
       }
+
+      vec3 emittedColor(float emission) {
+        float stop = mod(emission, 3.0);
+        // Spend a little time at each selected hue, including across the 3 → 1 seam.
+        float blend = smoothstep(0.08, 0.92, fract(stop));
+        if (stop < 1.0) return mix(startColor, endColor, blend);
+        if (stop < 2.0) return mix(endColor, accentColor, blend);
+        return mix(accentColor, startColor, blend);
+      }
+
+      vec3 waterColor(vec2 q, vec2 warped, vec2 extent) {
+        float r = length(q);
+        float distance = pulseDistance(q, r);
+        // A crest advances one wavelength per unit of measured particle travel.
+        // Keeping this spacing fixed while the particles turn prevents the
+        // entire wave field from expanding and contracting together.
+        float pitch = clamp(0.14 + 0.09 * spacing - 0.002 * ringCount, 0.12, 0.21) * waterTravel.w;
+        float wavelengths = distance / pitch;
+        // Every pixel receives the color that left the source this many
+        // wavelengths ago. The first wave in Flow brings color 1 into still water.
+        float emission = waterTravel.x - min(wavelengths, waterTravel.z);
+        float angleInWave = -TAU * emission;
+        // The shorter crest and broader trough refract the original color field.
+        float crestSlope = sin(angleInWave) * (0.80 + 0.20 * cos(angleInWave));
+        float arrival = smoothstep(0.0, 0.42, waterTravel.z - wavelengths);
+        float attenuation = exp(-1.50 * distance);
+        float source = smoothstep(0.0, 0.18 * pitch, r);
+        float bend = (0.125 + 0.055 * amplitude) * waterTravel.y * arrival * attenuation * source;
+        vec2 normal = mode < 1.5 ? vec2(cos(angle), sin(angle)) : q / max(r, 0.00001);
+        vec3 fieldColor = gradientColor(warped + normal * (bend * crestSlope), extent);
+        // Crests carry the full stop color near their source; the underlying
+        // gradient shows through between crests and as each wave spreads out.
+        float fromStop = abs(fract(emission + 0.5) - 0.5);
+        float crest = 1.0 - smoothstep(0.08, 0.50, fromStop);
+        float reach = max(0.42, pulseGroup.z + 0.12);
+        float spread = 1.0 - smoothstep(reach, reach + 0.85, distance);
+        float moving = smoothstep(0.0, 0.34, waterTravel.y);
+        float emitter = 1.0 - smoothstep(0.02, 0.32, wavelengths);
+        float coverage = max(emitter, moving * arrival) * spread * mix(0.72, 1.0, crest);
+        return mix(fieldColor, emittedColor(emission), coverage);
+      }
     #endif
 
     mat2 rotateField(float a) {
       return mat2(cos(a), -sin(a), sin(a), cos(a));
     }
-    vec2 rippleOffset(vec2 q, vec2 gradientAxis) {
+    // The original ring response for Follow formation with Ripples unchecked.
+    vec2 ringOffset(vec2 q, vec2 gradientAxis) {
       float r = length(q);
-      float travel = r;
-      #ifdef FORMATION_PULSE
-        travel = pulseDistance(q, r);
-      #endif
       float pitch = clamp(0.105 + 0.18 * spacing + 0.1 * length(arm.xy) - 0.006 * ringCount, 0.095, 0.35);
-      float band = sin((travel - 0.50 * length(arm.xy)) * TAU / pitch - phase + 2.0 * crest.z);
+      float band = sin((r - 0.50 * length(arm.xy)) * TAU / pitch - phase + 2.0 * crest.z);
       float displacement = (0.10 + amplitude * 0.075) * band;
       vec2 normal = mode < 1.5 ? gradientAxis : q / max(r, 0.12);
       return normal * displacement;
@@ -204,10 +262,10 @@ export const backgroundFragment = /* glsl */`
         return q + pivot;
       }
       if (response < 2.5) {
-        #ifdef FORMATION_PULSE
-          return q; // The single shaped pulse is applied after the family warp.
+        #ifdef WATER_RIPPLE
+          return p; // The wave field is applied once from its measured source below.
         #else
-          return q + rippleOffset(q, gradientAxis);
+          return q + ringOffset(q, gradientAxis);
         #endif
       }
       if (response < 3.5) {
@@ -235,14 +293,28 @@ export const backgroundFragment = /* glsl */`
   void main() {
     vec2 extent = vec2(aspect, 1.0);
     vec2 point = (screenUv - 0.5) * extent;
-    vec3 color = gradientColor(point, extent);
+    vec2 meshPoint = point;
+    #ifdef MESH_STIR
+      vec2 drag = stirDisplacement(screenUv);
+      meshPoint -= drag;
+    #endif
+    vec3 color = gradientColor(meshPoint, extent);
     #ifdef PARTICLE_RESPONSE
       vec2 p = point - placement * extent;
-      vec2 warped = warpedPoint(p, extent);
-      #ifdef FORMATION_PULSE
-        warped += rippleOffset(p - pulseGroup.xy, vec2(cos(angle), sin(angle)));
+      #ifdef WATER_RIPPLE
+        vec2 fromSource = p - pulseGroup.xy;
+        #ifdef MESH_STIR
+          // Backtrace each passing crest through the same local displacement as
+          // the mesh. Ease in from the emitter so it stays at the group's center.
+          fromSource -= drag * smoothstep(0.0, max(0.05, 2.0 * length(drag)), length(fromSource));
+          vec2 warped = meshPoint;
+        #else
+          vec2 warped = warpedPoint(p, extent);
+        #endif
+        color = mix(color, waterColor(fromSource, warped, extent), influence);
+      #else
+        color = mix(color, gradientColor(warpedPoint(p, extent), extent), influence);
       #endif
-      color = mix(color, gradientColor(warped, extent), influence);
     #endif
     gl_FragColor = vec4(color, 1.0);
     #include <colorspace_fragment>

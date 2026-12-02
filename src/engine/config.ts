@@ -11,8 +11,8 @@ export interface ParticleConfig {
   backgroundEnd: string;
   backgroundAccent: string;
   backgroundAngle: number;
-  backgroundMotion: 'off' | 'formation' | 'spin' | 'ripple' | 'wave';
-  /** Add a shape-guided water ripple to the formation's gradient motion. */
+  backgroundMotion: 'off' | 'formation' | 'spin' | 'ripple' | 'wave' | 'stir';
+  /** Layer shape-guided ripples onto Follow formation or a stirred mesh. */
   backgroundRipples: boolean;
   backgroundInfluence: number;
   backgroundDither: boolean;
@@ -51,6 +51,14 @@ export interface ParticleConfig {
   pointerStrength: number;
   pointerRadius: number;
 }
+
+export function usesBackgroundRipples(config: ParticleConfig): boolean {
+  if (config.backgroundMotion === 'ripple') return true;
+  const supportsLayer = config.backgroundMotion === 'formation'
+    || (config.backgroundMotion === 'stir' && config.backgroundMode === 'mesh');
+  return supportsLayer && config.backgroundRipples;
+}
+
 export const DEFAULT_CONFIG: Readonly<ParticleConfig> = Object.freeze({
   version: 1, formation: 'rings', mode: 'flow', seed: 4018, count: 32768,
   background: '#080f36', transparent: false,
@@ -79,7 +87,7 @@ export const ranges = {
 const integerKeys = new Set(['seed', 'count', 'rings', 'frequency']);
 const enums: Record<string, readonly string[]> = {
   backgroundMode: ['solid', 'linear', 'radial', 'mesh'],
-  backgroundMotion: ['off', 'formation', 'spin', 'ripple', 'wave'],
+  backgroundMotion: ['off', 'formation', 'spin', 'ripple', 'wave', 'stir'],
   formation: formations, mode: ['flow', 'loop'], gradient: ['radius', 'height', 'depth'],
   pointer: ['off', 'attract', 'repel'],
 };

@@ -2,10 +2,11 @@ import noise from './noise.glsl?raw';
 
 // All temporal deformation is periodic in phase. Flow uses the same target field
 // with an independent simulation clock; Loop evaluates this field directly.
-export const field = /* glsl */`
+function particleField(samplePhase: boolean) {
+  return /* glsl */`
 ${noise}
 uniform sampler2D seedTexture;
-uniform float phase;
+${samplePhase ? '' : 'uniform float phase;'}
 uniform float formation;
 uniform float shapeScale;
 uniform float depth;
@@ -21,7 +22,7 @@ uniform float noiseScale;
 uniform float swirl;
 uniform float shapeHold;
 const float TAU = 6.28318530718;
-vec3 targetPosition(vec4 s) {
+vec3 ${samplePhase ? 'targetPositionAt(vec4 s, float phase)' : 'targetPosition(vec4 s)'} {
   float a = s.x * TAU;
   float b = s.y * 2.0 - 1.0;
   float c = s.z * 2.0 - 1.0;
@@ -63,6 +64,12 @@ vec3 targetPosition(vec4 s) {
   return p * shapeScale;
 }
 `;
+}
+
+// Render and simulation shaders use the live phase uniform. The Loop ripple
+// lookup evaluates the same paths at both ends of each sampled interval.
+export const field = particleField(false);
+export const sampledField = particleField(true);
 
 export const velocityShader = /* glsl */`
 ${field}

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { GPUComputationRenderer, type Variable } from 'three/addons/misc/GPUComputationRenderer.js';
-import { loopPhase, validateConfig, type ParticleConfig } from './config';
+import { loopPhase, usesBackgroundRipples, validateConfig, type ParticleConfig } from './config';
 import { positionShader, velocityShader } from './shaders';
 import { createParticleBackground } from './background';
+import { createFlowRipple } from './flow-ripple';
 import { createParticleCamera, createParticleScene, disposeParticleScene, frameParticleCamera, updateParticleAppearance, type ParticleScene } from './particle-scene';
 export { DEFAULT_CONFIG, validateConfig, parsePreset } from './config';
 export type { ParticleConfig, Formation } from './config';
@@ -43,13 +44,15 @@ export function createParticleFlow(container: HTMLElement, input: Partial<Partic
   container.append(canvas);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   const scene = new THREE.Scene();
-  const background = createParticleBackground(scene);
+  const background = createParticleBackground(scene, renderer);
   const camera = createParticleCamera();
   let particles: ParticleScene;
   let gpu: GPUComputationRenderer | undefined;
   const computeMaterials = new Set<THREE.Material>();
   let positionVariable: Variable | undefined;
   let velocityVariable: Variable | undefined;
+  let flowRipple: ReturnType<typeof createFlowRipple> | undefined;
+  let rippleVisible = false;
   let simulationSupported = renderer.extensions.has('EXT_color_buffer_float');
   let uniforms: Record<string, THREE.IUniform>;
   let destroyed = false;
@@ -81,12 +84,17 @@ export function createParticleFlow(container: HTMLElement, input: Partial<Partic
   function syncUniforms() {
     updateParticleAppearance(particles, renderer, camera, config, renderer.getPixelRatio());
     background.update(config);
+    const rippleSelected = usesBackgroundRipples(config);
+    rippleVisible = rippleSelected && !config.transparent && config.backgroundMode !== 'solid' && config.backgroundInfluence > 0;
+    if (!rippleSelected) uniforms.flowRippleState.value = null;
   }
   function setPhase() {
     const p = config.mode === 'loop' ? loopPhase(time, config.duration) : time * 0.36;
     uniforms.phase.value = p;
   }
   function disposeParticles() {
+    flowRipple?.dispose();
+    flowRipple = undefined;
     if (particles) {
       scene.remove(particles.points);
       disposeParticleScene(particles);
@@ -132,7 +140,12 @@ export function createParticleFlow(container: HTMLElement, input: Partial<Partic
         gpu.setVariableDependencies(variable, [positionVariable, velocityVariable]);
         Object.assign(variable.material.uniforms, uniforms);
       }
-      const error = gpu.init();
+      let error: string | null;
+      try {
+        error = gpu.init();
+      } finally {
+        gpu.doRenderTarget = doRenderTarget;
+      }
       if (error) {
         simulationSupported = false;
         buildParticles();
@@ -143,9 +156,10 @@ export function createParticleFlow(container: HTMLElement, input: Partial<Partic
     }
     setPhase();
   }
-  function render() {
+  function render(elapsedSeconds = 0) {
     if (destroyed || contextLost) return;
     setPhase();
+    background.prepareStir(camera, elapsedSeconds);
     renderer.render(scene, camera);
   }
   function tick(now: number) {
@@ -153,7 +167,7 @@ export function createParticleFlow(container: HTMLElement, input: Partial<Partic
     if (!isActive()) return;
     const elapsed = lastFrame ? Math.min((now - lastFrame) / 1000, 0.1) : 0;
     lastFrame = now;
-    if (config.mode === 'flow' && gpu && positionVariable) {
+    if (config.mode === 'flow' && gpu && positionVariable && velocityVariable) {
       accumulator += elapsed * config.speed;
       let steps = 0;
       while (accumulator >= fixedStep && steps < 8) {
@@ -162,6 +176,11 @@ export function createParticleFlow(container: HTMLElement, input: Partial<Partic
         uniforms.dt.value = fixedStep;
         uniforms.pointerForce.value = pointerInside && config.pointer !== 'off'
           ? config.pointerStrength * (config.pointer === 'attract' ? 1 : -1) : 0;
+        if (rippleVisible) {
+          flowRipple ??= createFlowRipple(gpu, uniforms.flowRippleState, fixedStep);
+          // The position pass below reads this exact velocity buffer.
+          flowRipple.advance(gpu.getCurrentRenderTarget(velocityVariable).texture);
+        }
         gpu.compute();
         accumulator -= fixedStep;
         steps++;
@@ -169,7 +188,7 @@ export function createParticleFlow(container: HTMLElement, input: Partial<Partic
       if (steps === 8) accumulator = 0;
       uniforms.positions.value = gpu.getCurrentRenderTarget(positionVariable).texture;
     } else time += elapsed;
-    render();
+    render(elapsed);
     frameCount++;
     if (now - sampleStart >= 1000) {
       fps = Math.round(frameCount * 1000 / (now - sampleStart));

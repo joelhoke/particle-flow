@@ -1,7 +1,10 @@
-import { Color, Matrix4, Mesh, PlaneGeometry, Scene, ShaderMaterial, Vector2 } from 'three';
+import { Color, Matrix4, Mesh, PlaneGeometry, Scene, ShaderMaterial, Vector2, type PerspectiveCamera, type Texture, type WebGLRenderer } from 'three';
 import { backgroundFragment, movingBackgroundVertex, stillBackgroundVertex } from './background-shaders';
-import type { ParticleConfig } from './config';
+import { usesBackgroundRipples, type ParticleConfig } from './config';
 import type { ParticleScene } from './particle-scene';
+import { createLoopRippleLookup } from './loop-ripple';
+import { createStirField } from './stir-field';
+import { createStirHistory } from './stir-history';
 
 const responses = { off: 0, spin: 1, ripple: 2, wave: 3, fold: 4, drift: 5 };
 const formationResponse = { rings: 'ripple', waves: 'wave', ribbons: 'fold', vortex: 'spin', cloud: 'drift' } as const;
@@ -36,7 +39,7 @@ function findProbeUvs(particles: ParticleScene): Vector2[] {
   });
 }
 
-export function createParticleBackground(scene: Scene) {
+export function createParticleBackground(scene: Scene, renderer: WebGLRenderer) {
   const uniforms = {
     startColor: { value: new Color() },
     endColor: { value: new Color() },
@@ -47,6 +50,7 @@ export function createParticleBackground(scene: Scene) {
     ditherStrength: { value: 0 },
     grain: { value: 0 },
     response: { value: 0 },
+    shapePulse: { value: 0 },
     influence: { value: 0 },
     placement: { value: new Vector2() },
     probeUv: { value: [] as Vector2[] },
@@ -54,9 +58,33 @@ export function createParticleBackground(scene: Scene) {
   };
   const materialOptions = { uniforms, depthTest: false, depthWrite: false, toneMapped: false, fragmentShader: backgroundFragment };
   const still = new ShaderMaterial({ ...materialOptions, vertexShader: stillBackgroundVertex });
+  const stirMap = { value: null as Texture | null };
+  const stirred = new ShaderMaterial({
+    ...materialOptions, vertexShader: stillBackgroundVertex,
+    uniforms: { ...uniforms, stirMap }, defines: { MESH_STIR: 1 },
+  });
+  let stirField: ReturnType<typeof createStirField> | undefined;
+  let stirHistory: ReturnType<typeof createStirHistory> | undefined;
+  let settings: ParticleConfig;
+  function releaseStir() {
+    stirField?.dispose();
+    stirHistory?.dispose();
+    stirField = undefined;
+    stirHistory = undefined;
+    stirMap.value = null;
+  }
   const movingOptions = { ...materialOptions, vertexShader: movingBackgroundVertex };
   const moving = new ShaderMaterial({ ...movingOptions, uniforms: { ...uniforms }, defines: { PARTICLE_RESPONSE: 1 } });
-  const pulsing = new ShaderMaterial({ ...movingOptions, uniforms: { ...uniforms }, defines: { PARTICLE_RESPONSE: 1, FORMATION_PULSE: 1 } });
+  const loopRippleState = { value: null as Texture | null };
+  // Both ripple materials read the same simulation clock and projected particles.
+  const rippleUniforms = { ...uniforms, loopRippleState, stirMap };
+  const rippleDefines = { PARTICLE_RESPONSE: 1, WATER_RIPPLE: 1 };
+  const pulsing = new ShaderMaterial({ ...movingOptions, uniforms: rippleUniforms, defines: rippleDefines });
+  const stirredRipples = new ShaderMaterial({
+    ...movingOptions, uniforms: rippleUniforms, defines: { ...rippleDefines, MESH_STIR: 1 },
+  });
+  let group: ParticleScene;
+  let loopRippleLookup: ReturnType<typeof createLoopRippleLookup> | undefined;
   const geometry = new PlaneGeometry(2, 2);
   const quad = new Mesh(geometry, still);
   quad.frustumCulled = false;
@@ -69,20 +97,32 @@ export function createParticleBackground(scene: Scene) {
   scene.add(quad);
   return {
     bindParticles(particles: ParticleScene) {
+      releaseStir();
+      group = particles;
       // Share the actual uniform objects: positions changes ping-pong target every
       // simulation step, and phase advances separately for random-access GIF frames.
       Object.assign(moving.uniforms, particles.uniforms);
-      Object.assign(pulsing.uniforms, particles.uniforms);
+      Object.assign(rippleUniforms, particles.uniforms);
       uniforms.particleWorld.value = particles.points.matrixWorld;
       uniforms.probeUv.value = findProbeUvs(particles);
     },
     update(config: ParticleConfig) {
+      settings = config;
       const fill = config.backgroundMode;
       const response = config.backgroundMotion === 'formation' ? formationResponse[config.formation] : config.backgroundMotion;
       quad.visible = !config.transparent && (fill !== 'solid' || config.backgroundGrain > 0);
+      const stirSelected = response === 'stir' && fill === 'mesh';
       const reactive = fill !== 'solid' && response !== 'off' && config.backgroundInfluence > 0;
-      const pulse = config.backgroundMotion === 'formation' && config.backgroundRipples;
-      quad.material = reactive ? (pulse ? pulsing : moving) : still;
+      const water = usesBackgroundRipples(config);
+      quad.material = still;
+      if (reactive && stirSelected) quad.material = water ? stirredRipples : stirred;
+      else if (reactive && response !== 'stir') quad.material = water ? pulsing : moving;
+      if (!stirSelected) releaseStir();
+      uniforms.shapePulse.value = config.backgroundRipples && config.backgroundMotion !== 'ripple' ? 1 : 0;
+      if (quad.visible && reactive && water && config.mode === 'loop') {
+        loopRippleLookup ??= createLoopRippleLookup(renderer);
+        loopRippleState.value = loopRippleLookup.update(group, config);
+      }
       uniforms.placement.value.set(config.positionX, -config.positionY);
       uniforms.startColor.value.set(config.background);
       uniforms.endColor.value.set(config.backgroundEnd);
@@ -91,15 +131,33 @@ export function createParticleBackground(scene: Scene) {
       uniforms.angle.value = config.backgroundAngle * Math.PI / 180;
       uniforms.ditherStrength.value = config.backgroundDither && fill !== 'solid' ? 1 : 0;
       uniforms.grain.value = config.backgroundGrain;
-      uniforms.response.value = responses[response];
+      uniforms.response.value = response === 'stir' ? 0 : responses[response];
       uniforms.influence.value = config.backgroundInfluence;
     },
+    prepareStir(camera: PerspectiveCamera, elapsedSeconds = 0) {
+      if (!settings || settings.backgroundMotion !== 'stir' || settings.backgroundMode !== 'mesh') return;
+      const visible = quad.visible && settings.backgroundInfluence > 0;
+      // Keep an existing live history in time when zeroing influence or hiding
+      // the background. Re-enabling it can then use the current particle paths.
+      if (!visible && !stirHistory) return;
+      if (settings.mode === 'flow') {
+        stirHistory ??= createStirHistory(renderer);
+        stirHistory.advance(group.uniforms.positions.value, elapsedSeconds);
+      }
+      if (!visible) return;
+      stirField ??= createStirField(renderer, group);
+      stirMap.value = stirField.render(camera, settings, stirHistory);
+    },
     dispose() {
+      releaseStir();
+      loopRippleLookup?.dispose();
       quad.removeFromParent();
       geometry.dispose();
       still.dispose();
+      stirred.dispose();
       moving.dispose();
       pulsing.dispose();
+      stirredRipples.dispose();
     },
   };
 }

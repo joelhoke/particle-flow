@@ -36,7 +36,7 @@ export function createLoopCapture(input: ParticleConfig, size: LoopCaptureSize) 
   const scene = new THREE.Scene();
   const camera = createParticleCamera();
   const particles = createParticleScene(config);
-  const background = createParticleBackground(scene);
+  const background = createParticleBackground(scene, renderer);
   let disposed = false;
   function dispose() {
     if (disposed) return;
@@ -70,6 +70,7 @@ export function createLoopCapture(input: ParticleConfig, size: LoopCaptureSize) 
       // The frame after the last sample is precisely frame zero. Including it in
       // the GIF would hold that pose for two frames at every loop boundary.
       particles.uniforms.phase.value = index / frameCount * Math.PI * 2;
+      background.prepareStir(camera);
       renderer.render(scene, camera);
       if (renderer.getContext().isContextLost()) throw new Error('The graphics context was interrupted during GIF export.');
       bitmap.drawImage(renderer.domElement, 0, 0);

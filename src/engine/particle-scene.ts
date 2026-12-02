@@ -27,6 +27,7 @@ export function createParticleScene(config: ParticleConfig) {
   ].map(name => [name, { value: 0 }]));
   Object.assign(uniforms, {
     seedTexture: { value: seedTexture }, positions: { value: seedTexture },
+    flowRippleState: { value: null },
     pointerPosition: { value: new THREE.Vector3() },
     colorA: { value: new THREE.Color() }, colorB: { value: new THREE.Color() }, colorC: { value: new THREE.Color() },
   });

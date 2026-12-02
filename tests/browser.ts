@@ -1,7 +1,9 @@
 import { createParticleFlow, type ParticleFlow } from '../src/engine';
-import { formations, DEFAULT_CONFIG, ranges } from '../src/engine/config';
+import { formations, DEFAULT_CONFIG, randomizeConfig, ranges } from '../src/engine/config';
 import { createLoopCapture } from '../src/engine/loop-capture';
 import { verifyWaterRipples } from './ripples';
+import { verifyRippleColors } from './ripple-colors';
+import { verifyStirField } from './stir';
 
 const output = document.querySelector<HTMLPreElement>('#results')!;
 const host = document.querySelector<HTMLDivElement>('#fixture')!;
@@ -135,6 +137,28 @@ function verifyGradientMotion(effect: ParticleFlow, step: (ms?: number) => void)
   }
   log('PASS mesh accent, stationary background, zero influence, gradient motion and repeat across formations and fills.');
 
+  // Compare the same Vortex at the same timestamp. Keep both histories live
+  // until the combined frame is captured so the Flow clock starts with it.
+  const vortex = randomizeConfig({ ...mesh }, 3157112742);
+  for (const mode of ['flow', 'loop'] as const) {
+    effect.update({ ...vortex, mode, backgroundMotion: 'stir', backgroundRipples: true });
+    effect.restart();
+    advance(40);
+    const combined = backgroundFrame(effect);
+    effect.update({ backgroundRipples: false });
+    const bands = backgroundDifference(combined, backgroundFrame(effect));
+    effect.update({ backgroundMotion: 'ripple' });
+    effect.restart();
+    advance(40);
+    const folds = backgroundDifference(combined, backgroundFrame(effect));
+    assert(bands > 1 && folds > 1, `Combined ${mode} Vortex lost its bands or folds (vs Stir ${bands}, vs Ripples ${folds})`);
+    effect.update({ backgroundMotion: 'stir', backgroundRipples: true, backgroundInfluence: 0 });
+    const zero = backgroundFrame(effect);
+    effect.update({ backgroundMotion: 'off' });
+    assert(backgroundDifference(zero, backgroundFrame(effect)) === 0, `Zero ${mode} Stir + Ripples differs from the still mesh`);
+    log(`PASS ${mode} Vortex with Stir + Ripples differs from Stir alone by ${bands.toFixed(2)} and Ripples alone by ${folds.toFixed(2)} mean RGB levels. Zero influence restores the original mesh.`);
+  }
+
   // Compare Flow frames at the same simulation time. Only the pointer force on
   // particles differs, so a background driven solely by a clock would fail.
   effect.update({ ...mesh, mode: 'flow', formation: 'cloud', backgroundMotion: 'formation',
@@ -158,7 +182,38 @@ function verifyGradientMotion(effect: ParticleFlow, step: (ms?: number) => void)
   log('PASS Flow mesh changes when a pointer displaces particles at a fixed comparison time.');
 }
 
-function verifyCapture(effect: ParticleFlow, step: () => void) {
+function verifyStirPointer(effect: ParticleFlow, step: (ms?: number) => void) {
+  const canvas = host.querySelector('canvas')!;
+  effect.update({ ...DEFAULT_CONFIG, count: 2048, mode: 'flow', formation: 'rings', rings: 1,
+    amplitude: 0, depth: 0, swirl: 0, turbulence: 0, tiltX: 0, tiltY: 0, speed: 1,
+    pointer: 'attract', pointerStrength: 8, pointerRadius: 4,
+    backgroundMode: 'mesh', backgroundMotion: 'stir', backgroundInfluence: 1,
+    background: '#072643', backgroundEnd: '#43d0b3', backgroundAccent: '#aa41d2' });
+  canvas.dispatchEvent(new PointerEvent('pointerleave'));
+  function advance() {
+    effect.play(); step();
+    for (let i = 0; i < 16; i++) step(62.5);
+    effect.pause();
+    return backgroundFrame(effect);
+  }
+  effect.restart();
+  const still = advance();
+  const time = effect.getStats().time;
+  effect.restart();
+  const bounds = canvas.getBoundingClientRect();
+  canvas.dispatchEvent(new PointerEvent('pointermove', {
+    clientX: bounds.left + bounds.width * 0.65, clientY: bounds.top + bounds.height * 0.46,
+  }));
+  const pulled = advance();
+  canvas.dispatchEvent(new PointerEvent('pointerleave'));
+  assert(Math.abs(effect.getStats().time - time) < 1e-8, 'The two Stir runs used different simulation times');
+  const response = backgroundDifference(still, pulled);
+  assert(response > 0.06, `A pointer moving a still Flow ring failed to pull the mesh (RGB change ${response})`);
+  log(`PASS Flow pointer forces stir the mesh at matched simulation times (mean RGB change ${response.toFixed(2)}).`);
+}
+
+function verifyCapture(effect: ParticleFlow, step: () => void, motion: 'Follow formation' | 'Stir' | 'Stir + Ripples') {
+  const stir = motion !== 'Follow formation';
   const canvas = host.querySelector('canvas')!;
   const comparisonCanvas = document.createElement('canvas');
   comparisonCanvas.width = canvas.width;
@@ -173,7 +228,9 @@ function verifyCapture(effect: ParticleFlow, step: () => void) {
     zoom: 0.85, positionX: -0.14, positionY: 0.11,
     backgroundMode: 'mesh', backgroundMotion: 'formation', backgroundRipples: true,
     backgroundInfluence: 1, backgroundGrain: 0.4, backgroundDither: true });
-  effect.restart();
+  if (stir) effect.update({ formation: 'vortex', seed: 3157112742, backgroundMotion: 'stir', backgroundRipples: motion === 'Stir + Ripples',
+    background: '#072643', backgroundEnd: '#43d0b3', backgroundAccent: '#aa41d2' });
+  effect.pause(); effect.restart();
   // A Flow composition must use the same periodic interpretation as its Loop preview.
   const capture = createLoopCapture({ ...effect.getConfig(), mode: 'flow' }, {
     width: canvas.width, height: canvas.height, previewWidth: host.getBoundingClientRect().width,
@@ -188,6 +245,26 @@ function verifyCapture(effect: ParticleFlow, step: () => void) {
     const final = capture.renderFrame(count - 1, count);
     assert(difference(first, final) > 0.001, 'GIF duplicated its first frame at the seam');
     const before = capture.renderFrame(239, 240), beforePrevious = capture.renderFrame(238, 240), after = capture.renderFrame(1, 240);
+    if (stir) {
+      // Compare only exposed mesh pixels. A seamless foreground can otherwise
+      // conceal a small background pop when both are averaged together.
+      const silhouettes = createLoopCapture({ ...effect.getConfig(), transparent: true }, {
+        width: canvas.width, height: canvas.height, previewWidth: host.getBoundingClientRect().width,
+      });
+      try {
+        function masked(frame: Uint8ClampedArray, index: number) {
+          const result = new Uint8Array(frame), mask = silhouettes.renderFrame(index, 240);
+          for (let i = 3; i < result.length; i += 4) result[i] = mask[i];
+          return result;
+        }
+        const origin = masked(first, 0), left = masked(before, 239), right = masked(after, 1);
+        const seam = backgroundDifference(left, origin);
+        const neighbor = Math.max(backgroundDifference(origin, right), backgroundDifference(masked(beforePrevious, 238), left));
+        const travel = backgroundDifference(origin, masked(capture.renderFrame(70, 240), 70));
+        assert(travel > 0.15 && seam < 1.6 * neighbor + 0.03, `Stir Loop mesh must move and wrap continuously (travel ${travel}, seam ${seam}, neighbor ${neighbor})`);
+        log(`PASS ${motion} mesh-only GIF frames (mean RGB change ${travel.toFixed(2)} after 70/240 of a cycle, ${seam.toFixed(2)} across its seam, ${neighbor.toFixed(2)} between neighboring frames).`);
+      } finally { silhouettes.dispose(); }
+    }
     const neighborDelta = Math.max(difference(first, after), difference(beforePrevious, before));
     assert(difference(before, first) < 1.6 * neighborDelta + 0.1, 'Mesh capture jumped at the loop seam');
     assert(difference(first, capture.renderFrame(0, count)) === 0, 'Offline capture depends on frame visitation order');
@@ -208,7 +285,7 @@ function verifyCapture(effect: ParticleFlow, step: () => void) {
     const image = alphaCapture.renderFrame(0, 12);
     assert(image[3] === 0 && image.some((value, index) => index % 4 === 3 && value > 0), 'GIF transparent frame lost alpha or particles');
   } finally { alphaCapture.dispose(); }
-  log('PASS GIF capture matches the positioned wave and ripple preview at start, half-period, and repeat, skips duplicate endpoints, preserves playback and transparency.');
+  log(`PASS ${motion} GIF capture matches the positioned preview at start, half-period, and repeat. The seam is continuous and random-access frames, playback and transparency are preserved.`);
 }
 document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
   const button = document.querySelector<HTMLButtonElement>('#run')!;
@@ -229,6 +306,11 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
   try {
     effect = createParticleFlow(host, { mode: 'loop', count: 2048, duration: 2 });
     await settle(); effect.play(); step();
+    log(`PASS Stir opposite sweeps, range, placement, influence, decay, and respawn rejection (${verifyStirField()}).`);
+    verifyStirPointer(effect, step);
+    verifyCapture(effect, step, 'Stir');
+    verifyCapture(effect, step, 'Stir + Ripples');
+    effect.update({ ...DEFAULT_CONFIG, mode: 'loop', count: 2048, duration: 2 });
     for (const formation of formations) {
       effect.update({ formation, mode: 'loop' }); effect.restart(); effect.play(); step();
       const start = pixels();
@@ -250,9 +332,12 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
     verifyBackground(effect, step);
     verifyGradientMotion(effect, step);
     const active = effect;
-    verifyWaterRipples(active, host.querySelector('canvas')!, () => backgroundFrame(active), step);
-    log('PASS water ripples have radial crests, preserve the selected palette, layer with formation motion, and move with the particles in Flow and Loop.');
-    verifyCapture(effect, step);
+    const water = verifyWaterRipples(active, host.querySelector('canvas')!, () => backgroundFrame(active), step);
+    log(`Water travel over 0.25 s: ${water.travelChecks.join("; ")}. Flow wake reached inner / outer annuli by ${water.nearSeconds} / ${water.farSeconds} s.`);
+    log('PASS a still source emits no water waves, crests travel outward faster with moving particles, and a Flow impulse reaches the inner ring before the outer ring. Shape, palette, placement, and pause checks pass.');
+    const colorDelays = verifyRippleColors(active, host.querySelector('canvas')!, step);
+    log(`PASS color stops emit and repeat in order at the source. At seven percent of the canvas height from the source, measured arrival delays were ${colorDelays.join(', ')}.`);
+    verifyCapture(effect, step, 'Follow formation');
     effect.play(); step();
     host.style.transform = 'translateY(3000px)'; await wait(100);
     assert(!effect.getStats().running, 'Offscreen renderer did not pause');
@@ -301,10 +386,15 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
     log('PASS reduced-motion startup and explicit play override.');
     const originalGetExtension = WebGL2RenderingContext.prototype.getExtension;
     WebGL2RenderingContext.prototype.getExtension = function(this: WebGL2RenderingContext, name: string) { return name === 'EXT_color_buffer_float' ? null : Reflect.apply(originalGetExtension, this, [name]); } as typeof originalGetExtension;
-    effect = createParticleFlow(host, { count: 2048 });
-    assert(effect.getConfig().mode === 'loop' && !effect.getStats().simulationSupported, 'GPU fallback failed');
-    effect.destroy(); WebGL2RenderingContext.prototype.getExtension = originalGetExtension;
-    log('PASS missing GPU float-render-target support falls back to Loop.');
+    try {
+      effect = createParticleFlow(host, { count: 2048, formation: 'vortex', backgroundMode: 'mesh', backgroundMotion: 'stir' });
+      assert(effect.getConfig().mode === 'loop' && !effect.getStats().simulationSupported, 'GPU fallback failed');
+      const fallbackStir = backgroundFrame(effect);
+      effect.update({ backgroundMotion: 'off' });
+      assert(backgroundDifference(fallbackStir, backgroundFrame(effect)) > 0.05, 'Stir is invisible in fallback Loop');
+      effect.destroy();
+    } finally { WebGL2RenderingContext.prototype.getExtension = originalGetExtension; }
+    log('PASS missing GPU float-render-target support falls back to procedural Loop with visible stirring.');
     const originalContext = HTMLCanvasElement.prototype.getContext;
     let caught = false;
     try {
@@ -313,7 +403,9 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
     } finally { HTMLCanvasElement.prototype.getContext = originalContext; }
     assert(caught && !host.querySelector('canvas'), 'WebGL unavailable path failed');
     log('PASS WebGL-unavailable error is actionable and leaves no canvas.');
-    const libraryUrl = '/dist/embed/particle-flow.js';
+    // Vite excludes dist from file watching. Load this run's actual build
+    // even when a previous verification imported an older module on this tab.
+    const libraryUrl = `/dist/embed/particle-flow.js?verify=${Date.now()}`;
     const bundled = await import(/* @vite-ignore */ libraryUrl);
     effect = bundled.createParticleFlow(host, { mode: 'loop', count: 2048, transparent: true,
       backgroundMode: 'mesh', backgroundMotion: 'formation', backgroundInfluence: 1 });
@@ -324,8 +416,12 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
     effect!.play(); step();
     for (let frame = 0; frame < 8; frame++) step(100);
     assert(backgroundDifference(embeddedMesh, backgroundFrame(effect!)) > 0.05, 'Bundled renderer mesh failed to move');
+    effect!.update({ formation: 'vortex', seed: 3157112742, backgroundMotion: 'stir' });
+    const embeddedStir = backgroundFrame(effect!);
+    effect!.update({ backgroundInfluence: 0 });
+    assert(backgroundDifference(embeddedStir, backgroundFrame(effect!)) > 0.1, 'Production module did not render the Stir field');
     effect!.destroy();
-    log('PASS self-contained production ES module mounts and renders the moving mesh independently.');
+    log('PASS self-contained production ES module renders Follow formation and Stir independently.');
     log('ALL BROWSER CHECKS PASSED');
   } catch (error) { log(`FAIL ${error instanceof Error ? error.message : error}`); }
   finally {
